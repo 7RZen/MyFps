@@ -5,7 +5,10 @@
 #include "Misc/AutomationTest.h"
 #include "MyFpsCharacter.h"
 #include "MyFpsPlayerController.h"
+#include "QuantumLocomotionAnimInstance.h"
 #include "Variant_Horror/HorrorCharacter.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/Skeleton.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -16,6 +19,7 @@
 #include "Engine/Engine.h"
 #include "Engine/EngineBaseTypes.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -177,6 +181,31 @@ namespace FpsMovementTests
 			Character->GetMesh()->UpdateComponentToWorld();
 			Character->GetFirstPersonMesh()->UpdateComponentToWorld();
 			Character->CalcCamera(DeltaSeconds, View);
+		}
+
+		void TickQuantumPose(float DeltaSeconds)
+		{
+			USkeletalMeshComponent* Body = Character->GetMesh();
+			USkeletalMeshComponent* Follower = Character->GetFirstPersonMesh();
+			Body->UpdateComponentToWorld();
+			// Direct engine animation/evaluation entry points allow multiple isolated steps
+			// within one automation frame without changing the global frame counter.
+			Body->TickAnimation(DeltaSeconds, false);
+			Body->RefreshBoneTransforms();
+			Follower->UpdateFollowerComponent();
+			Follower->UpdateComponentToWorld();
+			Character->GetFirstPersonCameraComponent()->UpdateComponentToWorld();
+		}
+
+		void QuantumStep(float Seconds, bool bMoveForward = false)
+		{
+			const int32 Frames = FMath::Max(1, FMath::CeilToInt(Seconds * 120));
+			const float DeltaSeconds = Seconds / Frames;
+			for (int32 Frame = 0; Frame < Frames; ++Frame)
+			{
+				Step(DeltaSeconds, bMoveForward);
+				TickQuantumPose(DeltaSeconds);
+			}
 		}
 		float BaseZ() const
 		{
@@ -543,6 +572,187 @@ bool FFpsBlueprintInputTest::RunTest(const FString& Parameters)
 	const AHorrorCharacter* HorrorDefaults = HorrorClass->GetDefaultObject<AHorrorCharacter>();
 	TestFalse(TEXT("Horror Blueprint defaults opt out"), HorrorDefaults->bEnableAdvancedMovement);
 	TestEqual(TEXT("Horror Blueprint keeps single jump"), HorrorDefaults->JumpMaxCount, 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsQuantumAnimationTest, "MyFps.QuantumPlayer.AnimationAndPose",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsQuantumAnimationTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AMyFpsCharacter* Character = Fixture.Character;
+	USkeletalMeshComponent* Body = Character->GetMesh();
+	USkeletalMeshComponent* Follower = Character->GetFirstPersonMesh();
+	UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+	USkeletalMesh* BodyAsset = LoadObject<USkeletalMesh>(nullptr,
+		TEXT("/Game/QuantumCharacter/Mesh/SKM_QuantumCharacter.SKM_QuantumCharacter"));
+	USkeletalMesh* FollowerAsset = LoadObject<USkeletalMesh>(nullptr,
+		TEXT("/Game/QuantumCharacter/Mesh/SKM_QuantumCharacter_NoHead.SKM_QuantumCharacter_NoHead"));
+	USkeleton* Skeleton = LoadObject<USkeleton>(nullptr,
+		TEXT("/Game/QuantumCharacter/Mesh/SK_Military_Character_Skeleton.SK_Military_Character_Skeleton"));
+	if (!TestNotNull(TEXT("Quantum body loaded"), BodyAsset)
+		|| !TestNotNull(TEXT("Quantum no-head mesh loaded"), FollowerAsset)
+		|| !TestNotNull(TEXT("Quantum exact skeleton loaded"), Skeleton)) { return false; }
+
+	TestTrue(TEXT("Saved default Blueprint uses exact Quantum body"), Body->GetSkeletalMeshAsset() == BodyAsset);
+	TestTrue(TEXT("Saved default Blueprint uses exact no-head mesh"), Follower->GetSkeletalMeshAsset() == FollowerAsset);
+	TestTrue(TEXT("Both loaded meshes have the exact imported skeleton"),
+		BodyAsset->GetSkeleton() == Skeleton && FollowerAsset->GetSkeleton() == Skeleton);
+	TestTrue(TEXT("Saved body mode instantiates a native class, not hardcoded single-node idle"),
+		Body->GetAnimationMode() == EAnimationMode::AnimationBlueprint);
+	TestTrue(TEXT("Saved body AnimClass is Quantum native locomotion"),
+		Body->GetAnimClass() == UQuantumLocomotionAnimInstance::StaticClass());
+	TestTrue(TEXT("Saved follower takes the world body's pose"), Follower->LeaderPoseComponent.Get() == Body);
+	TestFalse(TEXT("Follower does not independently tick its pose"), Follower->ShouldTickPose());
+	TestTrue(TEXT("Saved follower has no independent AnimClass/instance"),
+		!Follower->GetAnimClass() && !Follower->GetAnimInstance() && !Follower->GetPostProcessInstance());
+	TestTrue(TEXT("Saved follower uses Custom mode without a single-node evaluator"),
+		Follower->GetAnimationMode() == EAnimationMode::AnimationCustomMode);
+	TestTrue(TEXT("Body refreshes bones even when owner cannot see it"),
+		Body->VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones);
+	TestTrue(TEXT("Body remains owner-no-see"), Body->bOwnerNoSee);
+	TestTrue(TEXT("No-head mesh remains first-person only"),
+		Follower->bOnlyOwnerSee && Follower->FirstPersonPrimitiveType == EFirstPersonPrimitiveType::FirstPerson);
+	TestTrue(TEXT("First-person follower remains noncolliding"),
+		Follower->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+	UQuantumLocomotionAnimInstance* Anim = Cast<UQuantumLocomotionAnimInstance>(Body->GetAnimInstance());
+	if (!TestNotNull(TEXT("Integrated Blueprint actually instantiated Quantum locomotion; assign after full build"), Anim)
+		|| Body->GetSkeletalMeshAsset() != BodyAsset || Follower->GetSkeletalMeshAsset() != FollowerAsset
+		|| Follower->LeaderPoseComponent.Get() != Body) { return false; }
+
+	const TCHAR* ClipNames[] = { TEXT("A_MM_Idle"), TEXT("A_MM_Walk_Fwd"), TEXT("A_MM_Run_Fwd"),
+		TEXT("A_MM_Jump"), TEXT("A_MM_Fall_Loop"), TEXT("A_MM_Land") };
+	UAnimSequence* Clips[] = { Anim->IdleAnimation.Get(), Anim->WalkAnimation.Get(), Anim->RunAnimation.Get(),
+		Anim->JumpAnimation.Get(), Anim->FallAnimation.Get(), Anim->LandAnimation.Get() };
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Clips); ++Index)
+	{
+		const FString Path = FString::Printf(TEXT("/Game/QuantumCharacter/Demo/Animations/%s.%s"),
+			ClipNames[Index], ClipNames[Index]);
+		UAnimSequence* LoadedClip = LoadObject<UAnimSequence>(nullptr, *Path);
+		if (!TestNotNull(FString::Printf(TEXT("%s loaded"), ClipNames[Index]), LoadedClip)
+			|| !TestTrue(TEXT("Native clip default is the requested imported asset"), Clips[Index] == LoadedClip))
+		{
+			return false;
+		}
+		if (!TestTrue(TEXT("Loaded animation has exact mesh skeleton (no compatibility overrides)"),
+			LoadedClip->GetSkeleton() == Skeleton)
+			|| !TestTrue(TEXT("Clip is non-additive and has playable duration"),
+				!LoadedClip->IsValidAdditive() && LoadedClip->GetPlayLength() > 0.0f)) { return false; }
+	}
+	TestTrue(TEXT("Animation cannot drive capsule root motion"), Anim->RootMotionMode == ERootMotionMode::IgnoreRootMotion);
+	const FTransform OriginalMeshTransform = Body->GetRelativeTransform();
+	const FVector StationaryLocation = Character->GetActorLocation();
+
+	// Exercise the actual visibility-gated component tick before using subframe animation steps.
+	Body->SetVisibility(false, false);
+	// No renderer advances the on-screen clock in this fixture; use the explicit render clock.
+	Body->bUseScreenRenderStateForUpdate = false;
+	Body->SetLastRenderTime(-1000.0f);
+	Follower->SetLastRenderTime(-1000.0f);
+	Body->bRecentlyRendered = false;
+	TestTrue(TEXT("Unrendered body's transform gate permits bone refresh"), Body->ShouldUpdateTransform(false));
+	TestFalse(TEXT("Follower's pose gate prevents double evaluation"), Follower->ShouldTickPose());
+	const float IdleTime = Anim->GetCurrentTime();
+	Body->TickComponent(1.0f / 120, LEVELTICK_All, nullptr);
+	TestFalse(TEXT("Hidden source was not treated as recently rendered"), Body->bRecentlyRendered);
+	TestTrue(TEXT("Hidden component tick advanced the idle evaluator"), Anim->GetCurrentTime() > IdleTime);
+	Fixture.TickQuantumPose(1.0f / 120);
+	TestTrue(TEXT("Grounded stationary selects idle"), Anim->GetAnimationAsset() == Anim->IdleAnimation);
+	Fixture.QuantumStep(0.1f);
+	TestTrue(TEXT("Idle root motion does not displace capsule"), Character->GetActorLocation().Equals(StationaryLocation, 0.1f));
+
+	auto CheckPoseAndCamera = [this, &Fixture, Character, Body, Follower, BodyAsset]()
+	{
+		TestTrue(TEXT("Loaded skeleton retains the camera head bone"),
+			Body->GetBoneIndex(TEXT("head")) != INDEX_NONE && Follower->GetBoneIndex(TEXT("head")) != INDEX_NONE);
+		const FTransform BodyHead = Body->GetSocketTransform(TEXT("head"), RTS_Component);
+		const FTransform FollowerHead = Follower->GetSocketTransform(TEXT("head"), RTS_Component);
+		TestTrue(TEXT("No-head follower reads evaluated leader head pose"), BodyHead.Equals(FollowerHead, 0.01f));
+		const TArray<FTransform> LocalBones = Body->GetBoneSpaceTransforms();
+		if (TestTrue(TEXT("Body has evaluated local bones"), !LocalBones.IsEmpty()))
+		{
+			TestTrue(TEXT("Evaluated root stays at mesh reference origin"),
+				LocalBones[0].Equals(BodyAsset->GetRefSkeleton().GetRefBonePose()[0], 0.001f));
+		}
+		UCameraComponent* Camera = Character->GetFirstPersonCameraComponent();
+		TestTrue(TEXT("Original camera still attaches to follower head socket"),
+			Camera->GetAttachParent() == Follower && Camera->GetAttachSocketName() == TEXT("head"));
+		FMinimalViewInfo View;
+		Fixture.CalcCamera(1.0f, View);
+		const FVector ExpectedView = Follower->GetSocketTransform(TEXT("head")).TransformPosition(Camera->GetRelativeLocation());
+		TestTrue(TEXT("CalcCamera consumes the evaluated socket pose"), View.Location.Equals(ExpectedView, 0.1f));
+		TestTrue(TEXT("Camera is finite and at meaningful standing head height"),
+			!View.Location.ContainsNaN() && View.Location.Z > Fixture.BaseZ() + 50.0f
+			&& View.Location.Z < Fixture.BaseZ() + 250.0f
+			&& FVector::Dist2D(View.Location, Character->GetActorLocation()) < 120.0f);
+	};
+	CheckPoseAndCamera();
+
+	Character->SetWalking(true);
+	Fixture.QuantumStep(1.0f, true);
+	TestTrue(TEXT("Native walking still reaches 220 cm/s"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 220.0f, 2.0f));
+	TestTrue(TEXT("Walking selects compatible walk clip"), Anim->GetAnimationAsset() == Anim->WalkAnimation);
+	TestTrue(TEXT("Walk playback matches movement speed"), FMath::IsNearlyEqual(Anim->GetPlayRate(), 1.0f, 0.02f));
+	const float WalkTime = Anim->GetCurrentTime();
+	const TArray<FTransform> WalkBones = Body->GetBoneSpaceTransforms();
+	Fixture.QuantumStep(0.1f, true);
+	const float ExpectedWalkTime = FMath::Fmod(WalkTime + 0.1f, Anim->WalkAnimation->GetPlayLength());
+	TestTrue(TEXT("Same walk clip advances continuously without restarting"),
+		FMath::IsNearlyEqual(Anim->GetCurrentTime(), ExpectedWalkTime, 0.002f));
+	const TArray<FTransform> LaterWalkBones = Body->GetBoneSpaceTransforms();
+	bool bPoseChanged = false;
+	for (int32 Index = 1; Index < FMath::Min(WalkBones.Num(), LaterWalkBones.Num()); ++Index)
+	{
+		bPoseChanged |= !WalkBones[Index].Equals(LaterWalkBones[Index], 0.001f);
+	}
+	TestTrue(TEXT("Walk playback changes evaluated bones, not just an asset pointer"), bPoseChanged);
+	CheckPoseAndCamera();
+
+	Character->SetWalking(false);
+	Fixture.QuantumStep(1.0f, true);
+	TestTrue(TEXT("Native run reaches 600 cm/s"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 600.0f, 2.0f));
+	TestTrue(TEXT("Running selects run clip"), Anim->GetAnimationAsset() == Anim->RunAnimation);
+	Character->SetTacticalSprint(true);
+	Fixture.QuantumStep(1.0f, true);
+	TestTrue(TEXT("Native sprint still reaches 900 cm/s"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 900.0f, 2.0f));
+	TestTrue(TEXT("Sprint reuses run with faster playback"),
+		Anim->GetAnimationAsset() == Anim->RunAnimation && FMath::IsNearlyEqual(Anim->GetPlayRate(), 1.5f, 0.02f));
+	const float SprintTime = Anim->GetCurrentTime();
+	Fixture.QuantumStep(0.05f, true);
+	TestTrue(TEXT("Same run clip also advances across sprint updates without resetting"),
+		FMath::IsNearlyEqual(Anim->GetCurrentTime(),
+			FMath::Fmod(SprintTime + 0.075f, Anim->RunAnimation->GetPlayLength()), 0.002f));
+	Character->SetTacticalSprint(false);
+	Fixture.QuantumStep(0.5f);
+
+	Fixture.Jump(true);
+	Fixture.QuantumStep(1.0f / 120);
+	TestTrue(TEXT("Native jump remains rising"), Movement->IsFalling() && Movement->Velocity.Z > 0.0f && Character->JumpCurrentCount == 1);
+	TestTrue(TEXT("Rising selects nonlooping jump"), Anim->GetAnimationAsset() == Anim->JumpAnimation && !Anim->IsLooping());
+	Fixture.Jump(false);
+	const float JumpTime = Anim->GetCurrentTime();
+	Fixture.QuantumStep(0.05f);
+	TestTrue(TEXT("Repeated rising updates do not reset jump playback"),
+		FMath::IsNearlyEqual(Anim->GetCurrentTime(), FMath::Min(JumpTime + 0.05f, Anim->JumpAnimation->GetPlayLength()), 0.002f));
+	for (int32 Frame = 0; Frame < 120 && Movement->Velocity.Z > 0.0f; ++Frame) { Fixture.QuantumStep(1.0f / 120); }
+	TestTrue(TEXT("Descending selects looping fall"), Movement->IsFalling()
+		&& Anim->GetAnimationAsset() == Anim->FallAnimation && Anim->IsLooping());
+	for (int32 Frame = 0; Frame < 240 && Movement->IsFalling(); ++Frame) { Fixture.QuantumStep(1.0f / 120); }
+	TestTrue(TEXT("Native landing resets jump count"), Movement->IsMovingOnGround() && Character->JumpCurrentCount == 0);
+	TestTrue(TEXT("Air-to-ground transition selects nonlooping land"), Anim->GetAnimationAsset() == Anim->LandAnimation && !Anim->IsLooping());
+	const float LandTime = Anim->GetCurrentTime();
+	Fixture.QuantumStep(FMath::Min(0.03f, Anim->LandAnimation->GetPlayLength() * 0.1f));
+	TestTrue(TEXT("Landing continues instead of restarting"), Anim->GetCurrentTime() > LandTime);
+	Fixture.QuantumStep(0.3f, true);
+	TestTrue(TEXT("Brief landing returns to live locomotion"), Anim->GetAnimationAsset() == Anim->WalkAnimation || Anim->GetAnimationAsset() == Anim->RunAnimation);
+	Fixture.QuantumStep(1.0f);
+	TestTrue(TEXT("Stopping returns to idle"), Anim->GetAnimationAsset() == Anim->IdleAnimation);
+	TestTrue(TEXT("Animation preserves user's mesh transform"), Body->GetRelativeTransform().Equals(OriginalMeshTransform, 0.001f));
+	TestFalse(TEXT("No animation root motion accumulated"), Anim->ConsumeExtractedRootMotion(1.0f).bHasRootMotion);
+	CheckPoseAndCamera();
 	return true;
 }
 
