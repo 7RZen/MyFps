@@ -1,0 +1,276 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "Logging/LogMacros.h"
+#include "MyFpsCharacter.generated.h"
+
+class UInputComponent;
+class USkeletalMeshComponent;
+class UCameraComponent;
+class UInputAction;
+class UInputMappingContext;
+class UEnhancedInputComponent;
+class UEnhancedInputLocalPlayerSubsystem;
+struct FInputActionValue;
+
+DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
+
+UENUM(BlueprintType)
+enum class EFpsMovementStance : uint8
+{
+	Standing,
+	Crouched,
+	Prone,
+	Sliding
+};
+
+/**
+ *  A basic first person character
+ */
+UCLASS(abstract)
+class AMyFpsCharacter : public ACharacter
+{
+	GENERATED_BODY()
+
+	/** Pawn mesh: first person view (arms; seen only by self) */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<USkeletalMeshComponent> FirstPersonMesh;
+
+	/** First person camera */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UCameraComponent> FirstPersonCameraComponent;
+
+protected:
+
+	/** Jump Input Action */
+	UPROPERTY(EditAnywhere, Category ="Input")
+	TObjectPtr<UInputAction> JumpAction;
+
+	/** Move Input Action */
+	UPROPERTY(EditAnywhere, Category ="Input")
+	TObjectPtr<UInputAction> MoveAction;
+
+	/** Look Input Action */
+	UPROPERTY(EditAnywhere, Category ="Input")
+	TObjectPtr<UInputAction> LookAction;
+
+	/** Mouse Look Input Action */
+	UPROPERTY(EditAnywhere, Category ="Input")
+	TObjectPtr<UInputAction> MouseLookAction;
+	
+public:
+	AMyFpsCharacter();
+
+	/** Single-player advanced controls. Variants with their own locomotion can opt out. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement")
+	bool bEnableAdvancedMovement = true;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Speeds", meta=(ClampMin="1", Units="cm/s"))
+	float RunMovementSpeed = 600.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Speeds", meta=(ClampMin="1", Units="cm/s"))
+	float TacticalSprintMovementSpeed = 900.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Speeds", meta=(ClampMin="1", Units="cm/s"))
+	float WalkMovementSpeed = 220.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Speeds", meta=(ClampMin="1", Units="cm/s"))
+	float CrouchMovementSpeed = 180.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Speeds", meta=(ClampMin="1", Units="cm/s"))
+	float ProneMovementSpeed = 100.0f;
+
+	/** Half heights are clamped to the capsule radius and standing height at BeginPlay. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Stance", meta=(ClampMin="1", Units="cm"))
+	float CrouchCapsuleHalfHeight = 60.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Stance", meta=(ClampMin="1", Units="cm"))
+	float ProneCapsuleHalfHeight = 34.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Stance", meta=(ClampMin="0", Units="cm"))
+	float CrouchViewDrop = 72.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Stance", meta=(ClampMin="0", Units="cm"))
+	float ProneViewDrop = 124.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Stance", meta=(ClampMin="0"))
+	float StanceViewInterpSpeed = 14.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Jump", meta=(ClampMin="1", Units="cm/s"))
+	float NormalJumpVelocity = 420.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Jump", meta=(ClampMin="1", Units="cm/s"))
+	float SecondJumpVelocity = 620.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Slide", meta=(ClampMin="1", Units="cm/s"))
+	float SlideMinimumStartSpeed = 550.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Slide", meta=(ClampMin="1", Units="cm/s"))
+	float SlideExitSpeed = 180.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Slide", meta=(ClampMin="0.01", Units="s"))
+	float SlideDuration = 1.1f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Slide", meta=(ClampMin="0"))
+	float SlideGroundFriction = 0.5f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Slide", meta=(ClampMin="1"))
+	float SlideBrakingDeceleration = 350.0f;
+
+	UFUNCTION(BlueprintCallable, Category="Movement")
+	void SetTacticalSprint(bool bHeld);
+
+	UFUNCTION(BlueprintCallable, Category="Movement")
+	void SetWalking(bool bHeld);
+
+	/** Hold semantics. Release requests standing; a blocked character remains lowered. */
+	UFUNCTION(BlueprintCallable, Category="Movement")
+	void SetCrouchHeld(bool bHeld);
+
+	/** Returns whether the toggle request was accepted (expansion may remain blocked). */
+	UFUNCTION(BlueprintCallable, Category="Movement")
+	bool ToggleProne();
+
+	UFUNCTION(BlueprintCallable, Category="Movement")
+	bool TryStartSlide();
+
+	/** Releases held controls and slide; requests standing without bypassing clearance. */
+	UFUNCTION(BlueprintCallable, Category="Movement")
+	void ResetAdvancedMovementInput();
+
+	UFUNCTION(BlueprintPure, Category="Movement")
+	EFpsMovementStance GetMovementStance() const;
+
+	UFUNCTION(BlueprintPure, Category="Movement")
+	bool IsTacticalSprinting() const;
+
+	virtual void PawnClientRestart() override;
+	virtual void UnPossessed() override;
+	virtual void DisableInput(APlayerController* PlayerController) override;
+	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
+	virtual void OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode = 0) override;
+
+protected:
+
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	/** Called from Input Actions for movement input */
+	void MoveInput(const FInputActionValue& Value);
+
+	/** Called from Input Actions for looking input */
+	void LookInput(const FInputActionValue& Value);
+
+	/** Handles aim inputs from either controls or UI interfaces */
+	UFUNCTION(BlueprintCallable, Category="Input")
+	virtual void DoAim(float Yaw, float Pitch);
+
+	/** Handles move inputs from either controls or UI interfaces */
+	UFUNCTION(BlueprintCallable, Category="Input")
+	virtual void DoMove(float Right, float Forward);
+
+	/** Handles jump start inputs from either controls or UI interfaces */
+	UFUNCTION(BlueprintCallable, Category="Input")
+	virtual void DoJumpStart();
+
+	/** Handles jump end inputs from either controls or UI interfaces */
+	UFUNCTION(BlueprintCallable, Category="Input")
+	virtual void DoJumpEnd();
+
+protected:
+
+	/** Set up input action bindings */
+	virtual void SetupPlayerInputComponent(UInputComponent* InputComponent) override;
+
+private:
+	bool CanUseAdvancedMovement() const;
+	void UpdateStance();
+	void UpdateMovementSpeed();
+	void EndSlide();
+	void CreateMovementInput();
+	void InstallMovementContext();
+	void RemoveMovementContext();
+	void ClearCharacterInputBindings();
+
+	void SprintStarted();
+	void SprintReleased();
+	void WalkStarted();
+	void WalkReleased();
+	void CrouchStarted();
+	void CrouchReleased();
+	void ProneStarted();
+	void SlideStarted();
+	void JumpStarted();
+
+	UFUNCTION()
+	void MovementUpdated(float DeltaSeconds, FVector OldLocation, FVector OldVelocity);
+
+	UFUNCTION()
+	void CapsuleHit(UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent,
+		FVector NormalImpulse, const FHitResult& Hit);
+
+	UFUNCTION()
+	void ControlMappingsRebuilt();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputMappingContext> MovementInputContext;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> TacticalSprintAction;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> WalkMovementAction;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> CrouchMovementAction;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> ProneMovementAction;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> SlideMovementAction;
+
+	TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> MovementInputSubsystem;
+	TWeakObjectPtr<UEnhancedInputComponent> BoundCharacterInput;
+	TArray<uint32> CharacterBindingHandles;
+	FDelegateHandle DeactivationHandle;
+	FDelegateHandle BackgroundHandle;
+
+	bool bSprintHeld = false;
+	bool bWalkHeld = false;
+	bool bCrouchHeld = false;
+	bool bProneRequested = false;
+	bool bSliding = false;
+	bool bJumpHeld = false;
+	bool bSprintFromInput = false;
+	bool bWalkFromInput = false;
+	bool bCrouchFromInput = false;
+	bool bJumpFromInput = false;
+	bool bMovementInitialized = false;
+	float StandingCapsuleHalfHeight = 96.0f;
+	float SlideElapsed = 0.0f;
+	float SlideEntrySpeed = 0.0f;
+	float CurrentViewDrop = 0.0f;
+	FVector InitialCameraRelativeLocation = FVector::ZeroVector;
+
+	// Only physics temporarily changed by a slide are saved; speed is stance-dependent.
+	float SavedGroundFriction = 0.0f;
+	float SavedBrakingDeceleration = 0.0f;
+	float SavedBrakingFriction = 0.0f;
+	float SavedBrakingFrictionFactor = 0.0f;
+	float SavedMaxAcceleration = 0.0f;
+	bool bSavedUseSeparateBrakingFriction = false;
+
+public:
+
+	/** Returns the first person mesh **/
+	USkeletalMeshComponent* GetFirstPersonMesh() const { return FirstPersonMesh; }
+
+	/** Returns first person camera component **/
+	UCameraComponent* GetFirstPersonCameraComponent() const { return FirstPersonCameraComponent; }
+
+};
+
