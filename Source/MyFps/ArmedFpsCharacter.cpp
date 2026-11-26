@@ -1,0 +1,370 @@
+#include "ArmedFpsCharacter.h"
+#include "MyFps.h"
+#include "Variant_Shooter/Weapons/ShooterWeapon.h"
+#include "Camera/CameraComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "EnhancedPlayerInput.h"
+#include "Engine/LocalPlayer.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
+#include "Misc/CoreDelegates.h"
+
+AArmedFpsCharacter::AArmedFpsCharacter()
+{
+	bUseTemplateWeaponInput = false;
+	ThirdPersonWeaponSocket = TEXT("hand_r");
+	StartingWeaponClasses.SetNum(3);
+	WeaponSlotPresentation.SetNum(3);
+	WeaponSlotPresentation[0].FirstPersonCameraTransform.SetLocation(FVector(30, 12, -10));
+	WeaponSlotPresentation[1].FirstPersonCameraTransform.SetLocation(FVector(40, 14, -14));
+	WeaponSlotPresentation[2].FirstPersonCameraTransform.SetLocation(FVector(45, 14, -16));
+}
+
+void AArmedFpsCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+	StartingWeapons.SetNum(3);
+	if (!bLoadoutInitialized)
+	{
+		bLoadoutInitialized = true;
+		// Resolve defaults only on the live pawn, never while constructing the
+		// native CDO. Preserve all designer-configured classes before spawning.
+		if (StartingWeaponClasses.Num() < 3)
+		{
+			StartingWeaponClasses.SetNum(3);
+		}
+		const TCHAR* DefaultWeaponPaths[] =
+		{
+			TEXT("/Game/Variant_Shooter/Blueprints/Pickups/Weapons/BP_ShooterWeapon_Pistol.BP_ShooterWeapon_Pistol_C"),
+			TEXT("/Game/Variant_Shooter/Blueprints/Pickups/Weapons/BP_ShooterWeapon_Rifle.BP_ShooterWeapon_Rifle_C"),
+			TEXT("/Game/Variant_Shooter/Blueprints/Pickups/Weapons/BP_ShooterWeapon_GrenadeLauncher.BP_ShooterWeapon_GrenadeLauncher_C")
+		};
+		for (int32 Slot = 0; Slot < 3; ++Slot)
+		{
+			if (!StartingWeaponClasses[Slot])
+			{
+				StartingWeaponClasses[Slot] = LoadClass<AShooterWeapon>(nullptr, DefaultWeaponPaths[Slot]);
+			}
+		}
+		for (int32 Slot = 0; Slot < 3; ++Slot)
+		{
+			if (!StartingWeaponClasses.IsValidIndex(Slot) || !StartingWeaponClasses[Slot])
+			{
+				UE_LOG(LogMyFps, Error, TEXT("%s: missing starting weapon in slot %d."), *GetName(), Slot);
+				continue;
+			}
+			AddWeaponClass(StartingWeaponClasses[Slot]);
+		}
+		if (!SelectWeaponSlot(0))
+		{
+			// Never silently select a different default when the pistol failed.
+			if (IsValid(CurrentWeapon)) { CurrentWeapon->DeactivateWeapon(); }
+			CurrentWeapon = nullptr;
+			UE_LOG(LogMyFps, Error, TEXT("%s: default pistol could not be equipped."), *GetName());
+		}
+	}
+	OnCharacterMovementUpdated.AddUniqueDynamic(this, &AArmedFpsCharacter::ReconcileWeaponInput);
+	WeaponDeactivationHandle = FCoreDelegates::ApplicationWillDeactivateDelegate.AddUObject(this, &AArmedFpsCharacter::ResetWeaponInput);
+	WeaponBackgroundHandle = FCoreDelegates::ApplicationWillEnterBackgroundDelegate.AddUObject(this, &AArmedFpsCharacter::ResetWeaponInput);
+}
+
+void AArmedFpsCharacter::EndPlay(EEndPlayReason::Type EndPlayReason)
+{
+	ResetWeaponInput();
+	RemoveWeaponContext();
+	ClearWeaponBindings();
+	OnCharacterMovementUpdated.RemoveDynamic(this, &AArmedFpsCharacter::ReconcileWeaponInput);
+	FCoreDelegates::ApplicationWillDeactivateDelegate.Remove(WeaponDeactivationHandle);
+	FCoreDelegates::ApplicationWillEnterBackgroundDelegate.Remove(WeaponBackgroundHandle);
+	StartingWeapons.Reset();
+	Super::EndPlay(EndPlayReason); // Shared inventory destroys every owned weapon.
+}
+
+void AArmedFpsCharacter::AddWeaponClass(const TSubclassOf<AShooterWeapon>& WeaponClass)
+{
+	Super::AddWeaponClass(WeaponClass); // Only the template spawns and owns weapons.
+	if (AShooterWeapon* Weapon = FindWeaponOfType(WeaponClass))
+	{
+		Weapon->SetInfiniteAmmo(bInfiniteStartingAmmo);
+		StartingWeapons.SetNum(3);
+		for (int32 Slot = 0; Slot < 3 && StartingWeaponClasses.IsValidIndex(Slot); ++Slot)
+		{
+			if (StartingWeaponClasses[Slot] == WeaponClass)
+			{
+				StartingWeapons[Slot] = Weapon;
+			}
+		}
+	}
+}
+
+AShooterWeapon* AArmedFpsCharacter::GetWeaponInSlot(int32 Slot) const
+{
+	return StartingWeapons.IsValidIndex(Slot) && IsValid(StartingWeapons[Slot]) ? StartingWeapons[Slot].Get() : nullptr;
+}
+
+int32 AArmedFpsCharacter::GetCurrentWeaponSlot() const
+{
+	return IsValid(CurrentWeapon) ? StartingWeapons.Find(CurrentWeapon) : INDEX_NONE;
+}
+
+bool AArmedFpsCharacter::SelectWeaponSlot(int32 Slot)
+{
+	AShooterWeapon* Weapon = GetWeaponInSlot(Slot);
+	if (!Weapon || IsDead())
+	{
+		return false;
+	}
+	if (Weapon != CurrentWeapon)
+	{
+		ResetWeaponInput(); // Holding fire never transfers to a newly selected gun.
+		if (IsValid(CurrentWeapon)) { CurrentWeapon->DeactivateWeapon(); }
+		CurrentWeapon = Weapon;
+		Weapon->ActivateWeapon(PlayerTag);
+	}
+	return true;
+}
+
+void AArmedFpsCharacter::DoSwitchWeapon()
+{
+	for (int32 Offset = 1; Offset <= 3; ++Offset)
+	{
+		if (SelectWeaponSlot((GetCurrentWeaponSlot() + Offset) % 3)) { return; }
+	}
+}
+
+void AArmedFpsCharacter::AttachWeaponMeshes(AShooterWeapon* Weapon)
+{
+	if (!IsValid(Weapon)) { return; }
+	const FAttachmentTransformRules Rules(EAttachmentRule::SnapToTarget, false);
+	Weapon->AttachToActor(this, Rules);
+	const int32 Slot = StartingWeaponClasses.IndexOfByPredicate(
+		[Weapon](const TSubclassOf<AShooterWeapon>& Class) { return Class && Weapon->GetClass() == Class.Get(); });
+	const FArmedWeaponPresentation Presentation = WeaponSlotPresentation.IsValidIndex(Slot)
+		? WeaponSlotPresentation[Slot] : FArmedWeaponPresentation();
+	Weapon->GetFirstPersonMesh()->AttachToComponent(GetFirstPersonCameraComponent(), Rules);
+	Weapon->GetFirstPersonMesh()->SetRelativeTransform(Presentation.FirstPersonCameraTransform);
+	if (GetMesh()->DoesSocketExist(ThirdPersonWeaponSocket))
+	{
+		Weapon->GetThirdPersonMesh()->AttachToComponent(GetMesh(), Rules, ThirdPersonWeaponSocket);
+		Weapon->GetThirdPersonMesh()->SetRelativeTransform(Presentation.ThirdPersonHandTransform);
+	}
+	else
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: missing third-person weapon socket/bone %s."),
+			*GetName(), *ThirdPersonWeaponSocket.ToString());
+		Weapon->GetThirdPersonMesh()->AttachToComponent(GetMesh(), Rules);
+		Weapon->GetThirdPersonMesh()->SetVisibility(false, true);
+	}
+}
+
+void AArmedFpsCharacter::OnWeaponActivated(AShooterWeapon* Weapon)
+{
+	if (IsValid(Weapon))
+	{
+		Weapon->SetInfiniteAmmo(bInfiniteStartingAmmo);
+		UpdateWeaponHUD(Weapon->GetBulletCount(), Weapon->GetMagazineSize());
+		if (!GetMesh()->DoesSocketExist(ThirdPersonWeaponSocket))
+		{
+			Weapon->GetThirdPersonMesh()->SetVisibility(false, true);
+		}
+	}
+	// Intentionally do not call Super: preserve Quantum body AnimClass and no-head leader.
+}
+
+void AArmedFpsCharacter::OnWeaponDeactivated(AShooterWeapon* Weapon)
+{
+	if (Weapon == CurrentWeapon) { ResetWeaponInput(); }
+}
+
+bool AArmedFpsCharacter::CanUseWeaponInput() const
+{
+	return Controller && InputEnabled() && !IsDead() && !IsMoveInputIgnored()
+		&& GetCharacterMovement()->IsActive()
+		&& GetCharacterMovement()->MovementMode != MOVE_None;
+}
+
+void AArmedFpsCharacter::DoStartFiring()
+{
+	if (!CanUseWeaponInput() || bFireHeld || bRequireFireRelease) { return; }
+	bFireHeld = true;
+	Super::DoStartFiring();
+}
+
+void AArmedFpsCharacter::DoStopFiring()
+{
+	bFireHeld = bFireFromInput = false;
+	bRequireFireRelease = false;
+	Super::DoStopFiring();
+}
+
+void AArmedFpsCharacter::ResetWeaponInput()
+{
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	const bool bNeedsRelease = bRequireFireRelease || bFireHeld || (PC && PC->IsInputKeyDown(EKeys::LeftMouseButton));
+	DoStopFiring();
+	bRequireFireRelease = bNeedsRelease;
+}
+
+void AArmedFpsCharacter::FireStarted()
+{
+	DoStartFiring();
+	bFireFromInput = bFireHeld;
+}
+
+void AArmedFpsCharacter::FireReleased()
+{
+	DoStopFiring();
+	bRequireFireRelease = false;
+}
+
+void AArmedFpsCharacter::SelectPistol() { if (CanUseWeaponInput()) { SelectWeaponSlot(0); } }
+void AArmedFpsCharacter::SelectRifle() { if (CanUseWeaponInput()) { SelectWeaponSlot(1); } }
+void AArmedFpsCharacter::SelectLauncher() { if (CanUseWeaponInput()) { SelectWeaponSlot(2); } }
+
+void AArmedFpsCharacter::ReconcileWeaponInput(float DeltaSeconds, FVector OldLocation, FVector OldVelocity)
+{
+	if (!CanUseWeaponInput())
+	{
+		ResetWeaponInput();
+		return;
+	}
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	const UEnhancedPlayerInput* Input = PC ? Cast<UEnhancedPlayerInput>(PC->PlayerInput) : nullptr;
+	if (bFireFromInput && (!Input || !WeaponInputSubsystem.IsValid()
+		|| !WeaponInputSubsystem->HasMappingContext(WeaponInputContext)
+		|| !Input->GetActionValue(WeaponFireAction).Get<bool>()))
+	{
+		ResetWeaponInput();
+	}
+	if (bRequireFireRelease && PC && !PC->IsInputKeyDown(EKeys::LeftMouseButton))
+	{
+		bRequireFireRelease = false;
+	}
+}
+
+void AArmedFpsCharacter::CreateWeaponInput()
+{
+	if (WeaponInputContext) { return; }
+	WeaponInputContext = NewObject<UInputMappingContext>(this, TEXT("FPSWeaponContext"), RF_Transient);
+	WeaponFireAction = NewObject<UInputAction>(this, TEXT("FPS_Fire"), RF_Transient);
+	WeaponFireAction->ValueType = EInputActionValueType::Boolean;
+	WeaponInputContext->MapKey(WeaponFireAction, EKeys::LeftMouseButton);
+	const FKey Keys[] = { EKeys::One, EKeys::Two, EKeys::Three };
+	for (int32 Slot = 0; Slot < 3; ++Slot)
+	{
+		UInputAction* Action = NewObject<UInputAction>(this, *FString::Printf(TEXT("FPS_SelectWeapon%d"), Slot), RF_Transient);
+		Action->ValueType = EInputActionValueType::Boolean;
+		WeaponSelectionActions.Add(Action);
+		WeaponInputContext->MapKey(Action, Keys[Slot]);
+	}
+}
+
+void AArmedFpsCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+	ClearWeaponBindings();
+	Super::SetupPlayerInputComponent(PlayerInputComponent);
+	if (UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(PlayerInputComponent))
+	{
+		CreateWeaponInput();
+		BoundWeaponInput = Input;
+		WeaponBindingHandles.Add(Input->BindAction(WeaponFireAction, ETriggerEvent::Started, this, &AArmedFpsCharacter::FireStarted).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponFireAction, ETriggerEvent::Completed, this, &AArmedFpsCharacter::FireReleased).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponFireAction, ETriggerEvent::Canceled, this, &AArmedFpsCharacter::FireReleased).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[0], ETriggerEvent::Started, this, &AArmedFpsCharacter::SelectPistol).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[1], ETriggerEvent::Started, this, &AArmedFpsCharacter::SelectRifle).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[2], ETriggerEvent::Started, this, &AArmedFpsCharacter::SelectLauncher).GetHandle());
+		InstallWeaponContext();
+	}
+	else
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: shooting requires EnhancedInputComponent."), *GetName());
+	}
+}
+
+void AArmedFpsCharacter::InstallWeaponContext()
+{
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	UEnhancedInputLocalPlayerSubsystem* Subsystem = PC && PC->IsLocalPlayerController()
+		? ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()) : nullptr;
+	if (!Subsystem) { return; } // Non-local pawns have no keyboard subsystem.
+	if (WeaponInputSubsystem.Get() != Subsystem)
+	{
+		RemoveWeaponContext();
+		WeaponInputSubsystem = Subsystem;
+		Subsystem->ControlMappingsRebuiltDelegate.AddUniqueDynamic(this, &AArmedFpsCharacter::WeaponMappingsRebuilt);
+		Subsystem->OnMappingContextRemoved.AddUniqueDynamic(this, &AArmedFpsCharacter::WeaponMappingRemoved);
+	}
+	CreateWeaponInput();
+	if (!Subsystem->HasMappingContext(WeaponInputContext))
+	{
+		bInitialMappingNotificationPending = true;
+		FModifyContextOptions Options;
+		Options.bForceImmediately = true;
+		Subsystem->AddMappingContext(WeaponInputContext, 2, Options);
+	}
+}
+
+void AArmedFpsCharacter::WeaponMappingsRebuilt()
+{
+	if (bInitialMappingNotificationPending)
+	{
+		bInitialMappingNotificationPending = false;
+		// Initial deferred notification can arrive after the very first Started.
+		// Reconcile the processed value instead of canceling that legitimate press.
+		ReconcileWeaponInput(0, FVector::ZeroVector, FVector::ZeroVector);
+		return;
+	}
+	ResetWeaponInput();
+}
+
+void AArmedFpsCharacter::WeaponMappingRemoved(const UInputMappingContext* MappingContext)
+{
+	if (MappingContext == WeaponInputContext) { ResetWeaponInput(); }
+}
+
+void AArmedFpsCharacter::RemoveWeaponContext()
+{
+	if (UEnhancedInputLocalPlayerSubsystem* Subsystem = WeaponInputSubsystem.Get())
+	{
+		Subsystem->ControlMappingsRebuiltDelegate.RemoveDynamic(this, &AArmedFpsCharacter::WeaponMappingsRebuilt);
+		Subsystem->OnMappingContextRemoved.RemoveDynamic(this, &AArmedFpsCharacter::WeaponMappingRemoved);
+		Subsystem->RemoveMappingContext(WeaponInputContext);
+	}
+	WeaponInputSubsystem.Reset();
+	bInitialMappingNotificationPending = false;
+}
+
+void AArmedFpsCharacter::ClearWeaponBindings()
+{
+	if (UEnhancedInputComponent* Input = BoundWeaponInput.Get())
+	{
+		for (uint32 Handle : WeaponBindingHandles) { Input->RemoveBindingByHandle(Handle); }
+	}
+	WeaponBindingHandles.Reset();
+	BoundWeaponInput.Reset();
+}
+
+void AArmedFpsCharacter::PawnClientRestart()
+{
+	ResetWeaponInput();
+	Super::PawnClientRestart();
+	InstallWeaponContext();
+}
+
+void AArmedFpsCharacter::UnPossessed()
+{
+	ResetWeaponInput();
+	RemoveWeaponContext();
+	ClearWeaponBindings();
+	Super::UnPossessed();
+}
+
+void AArmedFpsCharacter::DisableInput(APlayerController* PlayerController)
+{
+	Super::DisableInput(PlayerController);
+	if (!InputEnabled()) { ResetWeaponInput(); }
+}

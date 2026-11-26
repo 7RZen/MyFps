@@ -4,6 +4,9 @@
 
 #include "Misc/AutomationTest.h"
 #include "MyFpsCharacter.h"
+#include "ArmedFpsCharacter.h"
+#include "Variant_Shooter/Weapons/ShooterWeapon.h"
+#include "Variant_Shooter/Weapons/ShooterProjectile.h"
 #include "MyFpsPlayerController.h"
 #include "QuantumLocomotionAnimInstance.h"
 #include "Variant_Horror/HorrorCharacter.h"
@@ -13,20 +16,24 @@
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/SphereComponent.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "EnhancedPlayerInput.h"
 #include "Engine/Engine.h"
+#include "Engine/DamageEvents.h"
 #include "Engine/EngineBaseTypes.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/ProjectileMovementComponent.h"
 #include "GameFramework/WorldSettings.h"
 #include "InputAction.h"
 #include "InputKeyEventArgs.h"
 #include "InputMappingContext.h"
+#include "Misc/CoreDelegates.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
 
@@ -40,6 +47,8 @@ namespace FpsMovementTests
 		AMyFpsCharacter* Character = nullptr;
 		APlayerController* Controller = nullptr;
 		TStrongObjectPtr<ULocalPlayer> LocalPlayer;
+		uint64 SavedFrameCounter = GFrameCounter;
+		bool bUsedWeaponWorldTick = false;
 
 		FMovementWorld()
 			: LocalPlayer(nullptr)
@@ -109,6 +118,10 @@ namespace FpsMovementTests
 			{
 				LocalPlayer->PlayerRemoved();
 			}
+			if (bUsedWeaponWorldTick)
+			{
+				GFrameCounter = SavedFrameCounter;
+			}
 		}
 
 		UBoxComponent* AddBox(FVector Center, FVector Extent)
@@ -164,6 +177,21 @@ namespace FpsMovementTests
 				// builds the actual controller/pawn input stack and processes PlayerInput.
 				Controller->PlayerTick(DeltaSeconds);
 				Character->GetCharacterMovement()->TickComponent(DeltaSeconds, LEVELTICK_All, nullptr);
+			}
+		}
+
+		// Weapon tests opt into the real world tick: advances game time, input,
+		// projectile movement/physics and TimerManager together. Like UE 5.8's
+		// FTestWorldWrapper, advance the frame counter and restore it on teardown
+		// so TimerManager's once-per-frame guard does not skip subframes.
+		void WeaponStep(float Seconds)
+		{
+			bUsedWeaponWorldTick = true;
+			const int32 Frames = FMath::Max(1, FMath::CeilToInt(Seconds * 120));
+			for (int32 Frame = 0; Frame < Frames; ++Frame)
+			{
+				World->Tick(LEVELTICK_All, Seconds / Frames);
+				++GFrameCounter;
 			}
 		}
 
@@ -244,6 +272,41 @@ namespace FpsMovementTests
 			}
 		}
 		return false;
+	}
+
+	struct FRecordedShot
+	{
+		TWeakObjectPtr<AShooterProjectile> Projectile;
+		FTransform SpawnTransform;
+		double Time = 0;
+	};
+
+	// Observe real spawns without changing library projectile properties/classes.
+	struct FShotRecorder
+	{
+		UWorld* World;
+		FDelegateHandle Handle;
+		TArray<FRecordedShot> Shots;
+
+		explicit FShotRecorder(UWorld* InWorld) : World(InWorld)
+		{
+			Handle = World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda(
+				[this](AActor* Actor)
+				{
+					if (AShooterProjectile* Projectile = Cast<AShooterProjectile>(Actor))
+					{
+						Shots.Add({Projectile, Projectile->GetActorTransform(), World->GetTimeSeconds()});
+					}
+				}));
+		}
+		~FShotRecorder() { World->RemoveOnActorSpawnedHandler(Handle); }
+	};
+
+	UInputMappingContext* GetWeaponContext(AArmedFpsCharacter* Character)
+	{
+		const FObjectPropertyBase* Property = FindFProperty<FObjectPropertyBase>(
+			AArmedFpsCharacter::StaticClass(), TEXT("WeaponInputContext"));
+		return Property ? Cast<UInputMappingContext>(Property->GetObjectPropertyValue_InContainer(Character)) : nullptr;
 	}
 }
 
@@ -753,6 +816,427 @@ bool FFpsQuantumAnimationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Animation preserves user's mesh transform"), Body->GetRelativeTransform().Equals(OriginalMeshTransform, 0.001f));
 	TestFalse(TEXT("No animation root motion accumulated"), Anim->ConsumeExtractedRootMotion(1.0f).bHasRootMotion);
 	CheckPoseAndCamera();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsWeaponLoadoutTest, "MyFps.Weapons.LoadoutInputAndRefire",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
+	if (!TestNotNull(TEXT("Default BP must be reparented to ArmedFpsCharacter after full build"), Character)) { return false; }
+	FShotRecorder Recorder(Fixture.World);
+	Fixture.RebuildInputMappings();
+	Fixture.TickQuantumPose(1.0f / 120);
+	TestEqual(TEXT("Exactly three startup weapons"), Character->GetOwnedWeaponCount(), 3);
+	TestEqual(TEXT("Default pistol slot"), Character->GetCurrentWeaponSlot(), 0);
+	const TCHAR* Names[] = { TEXT("Pistol"), TEXT("Rifle"), TEXT("GrenadeLauncher") };
+	const FKey Keys[] = { EKeys::One, EKeys::Two, EKeys::Three };
+	const TSubclassOf<UAnimInstance> BodyAnimClass = Character->GetMesh()->GetAnimClass();
+	const FTransform BodyTransform = Character->GetMesh()->GetRelativeTransform();
+	const FTransform CameraTransform = Character->GetFirstPersonCameraComponent()->GetRelativeTransform();
+	for (int32 Slot = 0; Slot < 3; ++Slot)
+	{
+		AShooterWeapon* Weapon = Character->GetWeaponInSlot(Slot);
+		if (!TestNotNull(TEXT("Startup slot has a live weapon"), Weapon)) { return false; }
+		const FString Path = FString::Printf(
+			TEXT("/Game/Variant_Shooter/Blueprints/Pickups/Weapons/BP_ShooterWeapon_%s.BP_ShooterWeapon_%s_C"), Names[Slot], Names[Slot]);
+		UClass* ExpectedClass = LoadClass<AShooterWeapon>(nullptr, *Path);
+		TestTrue(TEXT("Slot uses the exact library weapon class"), ExpectedClass && Weapon->GetClass() == ExpectedClass);
+		TestTrue(TEXT("Weapon owner and instigator are the player"), Weapon->GetOwner() == Character && Weapon->GetInstigator() == Character);
+		TestTrue(TEXT("Startup infinite ammo policy"), Weapon->HasInfiniteAmmo());
+		TestEqual(TEXT("Only rifle is full-auto"), Weapon->IsFullAuto(), Slot == 1);
+		Character->AddWeaponClass(Character->StartingWeaponClasses[Slot]);
+		Fixture.Key(Keys[Slot], true);
+		Fixture.Key(Keys[Slot], false);
+		TestEqual(TEXT("Real number key selects fixed slot"), Character->GetCurrentWeaponSlot(), Slot);
+		for (int32 OtherSlot = 0; OtherSlot < 3; ++OtherSlot)
+		{
+			AShooterWeapon* Other = Character->GetWeaponInSlot(OtherSlot);
+			if (!Other) { return false; }
+			TestEqual(TEXT("Only equipped actor is active"), Other->IsWeaponActive(), OtherSlot == Slot);
+			TestEqual(TEXT("Reparented FP mesh visibility switches"), Other->GetFirstPersonMesh()->IsVisible(), OtherSlot == Slot);
+			TestEqual(TEXT("Reparented TP mesh visibility switches"), Other->GetThirdPersonMesh()->IsVisible(), OtherSlot == Slot);
+			TestEqual(TEXT("FP hidden-in-game flag switches"), static_cast<bool>(Other->GetFirstPersonMesh()->bHiddenInGame), OtherSlot != Slot);
+			TestEqual(TEXT("TP hidden-in-game flag switches"), static_cast<bool>(Other->GetThirdPersonMesh()->bHiddenInGame), OtherSlot != Slot);
+		}
+		TestTrue(TEXT("FP weapon is attached to camera"), Weapon->GetFirstPersonMesh()->GetAttachParent() == Character->GetFirstPersonCameraComponent());
+		TestTrue(TEXT("TP weapon is attached to configured body hand"),
+			Weapon->GetThirdPersonMesh()->GetAttachParent() == Character->GetMesh()
+			&& Weapon->GetThirdPersonMesh()->GetAttachSocketName() == TEXT("hand_r"));
+		TestTrue(TEXT("Switch preserves Quantum native AnimClass"),
+			BodyAnimClass == UQuantumLocomotionAnimInstance::StaticClass() && Character->GetMesh()->GetAnimClass() == BodyAnimClass);
+		TestTrue(TEXT("Switch preserves no-head Custom/leader setup"),
+			Character->GetFirstPersonMesh()->GetAnimationMode() == EAnimationMode::AnimationCustomMode
+			&& !Character->GetFirstPersonMesh()->GetAnimClass()
+			&& Character->GetFirstPersonMesh()->LeaderPoseComponent.Get() == Character->GetMesh());
+		TestTrue(TEXT("Switch does not move player camera/body"),
+			CameraTransform.Equals(Character->GetFirstPersonCameraComponent()->GetRelativeTransform(), 0.001f)
+			&& BodyTransform.Equals(Character->GetMesh()->GetRelativeTransform(), 0.001f));
+	}
+	TestEqual(TEXT("Repeated grants never duplicate startup inventory"), Character->GetOwnedWeaponCount(), 3);
+	Fixture.Key(EKeys::One, true);
+	Fixture.Key(EKeys::One, false);
+	AShooterWeapon* Pistol = Character->GetEquippedWeapon();
+	if (!Pistol) { return false; }
+	const FNameProperty* MuzzleProperty = FindFProperty<FNameProperty>(AShooterWeapon::StaticClass(), TEXT("MuzzleSocketName"));
+	const FFloatProperty* OffsetProperty = FindFProperty<FFloatProperty>(AShooterWeapon::StaticClass(), TEXT("MuzzleOffset"));
+	if (!MuzzleProperty || !OffsetProperty) { return false; }
+	const FName MuzzleSocket = MuzzleProperty->GetPropertyValue_InContainer(Pistol);
+	TestTrue(TEXT("Library pistol has a real muzzle socket"), Pistol->GetFirstPersonMesh()->DoesSocketExist(MuzzleSocket));
+	const FVector Muzzle = Pistol->GetFirstPersonMesh()->GetSocketLocation(MuzzleSocket);
+	const FVector AimDirection = (Character->GetWeaponTargetLocation() - Muzzle).GetSafeNormal();
+	const FVector ExpectedSpawn = Muzzle + AimDirection * OffsetProperty->GetPropertyValue_InContainer(Pistol);
+	TestTrue(TEXT("No fixture game time has advanced before first press"), Fixture.World->GetTimeSeconds() < Pistol->GetRefireRate());
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	if (!TestEqual(TEXT("Immediate first press actually spawns a projectile"), Recorder.Shots.Num(), 1)) { return false; }
+	AShooterProjectile* FirstProjectile = Recorder.Shots[0].Projectile.Get();
+	if (!TestNotNull(TEXT("Spawned library projectile is live"), FirstProjectile)) { return false; }
+	TestTrue(TEXT("Projectile is owned/instigated by player"), FirstProjectile->GetOwner() == Character && FirstProjectile->GetInstigator() == Character);
+	TestTrue(TEXT("Projectile spawns ahead of library muzzle"), Recorder.Shots[0].SpawnTransform.GetLocation().Equals(ExpectedSpawn, 0.1f));
+	TestTrue(TEXT("Projectile points toward camera aim"), FVector::DotProduct(Recorder.Shots[0].SpawnTransform.GetRotation().GetForwardVector(), AimDirection) > 0.98f);
+	const USphereComponent* FirstCollision = FirstProjectile->FindComponentByClass<USphereComponent>();
+	if (!TestNotNull(TEXT("Library bullet collision sphere"), FirstCollision)) { return false; }
+	TestTrue(TEXT("Projectile ignores shooter during movement"), FirstCollision->GetMoveIgnoreActors().Contains(Character));
+	// Aim subsequent refire tests up and away from the fixture's player, avoiding
+	// self-damage from library grenade settings without altering those settings.
+	Fixture.Controller->SetControlRotation(FRotator(45, 0, 0));
+	FMinimalViewInfo AimView;
+	Character->GetFirstPersonCameraComponent()->GetCameraView(0, AimView);
+
+	// Both semi-auto weapons: no delayed shot from an early press, no repeats
+	// on hold, and actual shots beyond their library magazine size.
+	for (int32 Slot : {0, 2})
+	{
+		Fixture.Key(EKeys::LeftMouseButton, false);
+		Character->SelectWeaponSlot(Slot);
+		AShooterWeapon* Weapon = Character->GetEquippedWeapon();
+		const float Rate = Weapon->GetRefireRate();
+		Fixture.WeaponStep(Rate * 1.2f);
+		const int32 Before = Recorder.Shots.Num();
+		Fixture.Key(EKeys::LeftMouseButton, true);
+		TestEqual(TEXT("Semi fresh press spawns once"), Recorder.Shots.Num(), Before + 1);
+		Character->DoStartFiring();
+		Fixture.Key(EKeys::LeftMouseButton, false);
+		Fixture.Key(EKeys::LeftMouseButton, true);
+		TestEqual(TEXT("Semi repeated/early press cannot bypass cooldown"), Recorder.Shots.Num(), Before + 1);
+		Fixture.WeaponStep(Rate * 2.2f);
+		TestEqual(TEXT("Early semi press is not queued and hold does not repeat"), Recorder.Shots.Num(), Before + 1);
+		for (int32 Shot = 0; Shot <= Weapon->GetMagazineSize(); ++Shot)
+		{
+			Fixture.Key(EKeys::LeftMouseButton, false);
+			Fixture.WeaponStep(Rate * 1.2f);
+			const int32 ShotCount = Recorder.Shots.Num();
+			Fixture.Key(EKeys::LeftMouseButton, true);
+			TestEqual(TEXT("Semi release/repress after cooldown fires"), Recorder.Shots.Num(), ShotCount + 1);
+		}
+		TestEqual(TEXT("Semi infinite count survives more than a magazine"), Weapon->GetBulletCount(), Weapon->GetMagazineSize());
+	}
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	Fixture.Key(EKeys::Two, true);
+	Fixture.Key(EKeys::Two, false);
+	AShooterWeapon* Rifle = Character->GetEquippedWeapon();
+	const float RifleRate = Rifle->GetRefireRate();
+	const int32 BeforeAuto = Recorder.Shots.Num();
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	TestEqual(TEXT("Rifle starts immediately"), Recorder.Shots.Num(), BeforeAuto + 1);
+	Character->DoStartFiring();
+	Fixture.WeaponStep(RifleRate * (Rifle->GetMagazineSize() + 3) + 0.05f);
+	TestTrue(TEXT("Held rifle actually fires beyond a magazine"), Recorder.Shots.Num() - BeforeAuto > Rifle->GetMagazineSize());
+	TestEqual(TEXT("Rifle infinite ammo count unchanged"), Rifle->GetBulletCount(), Rifle->GetMagazineSize());
+	for (int32 Shot = BeforeAuto + 1; Shot < Recorder.Shots.Num(); ++Shot)
+	{
+		TestTrue(TEXT("Actual auto shot times respect library refire rate"),
+			Recorder.Shots[Shot].Time - Recorder.Shots[Shot - 1].Time >= RifleRate - 0.0001);
+	}
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	const int32 AfterRelease = Recorder.Shots.Num();
+	Fixture.WeaponStep(RifleRate * 2.2f);
+	TestEqual(TEXT("Release clears full-auto timer"), Recorder.Shots.Num(), AfterRelease);
+
+	// Early auto re-press schedules the REMAINING cooldown, never the elapsed time.
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	const int32 EarlyAuto = Recorder.Shots.Num();
+	Fixture.WeaponStep(RifleRate * 0.2f);
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	Fixture.WeaponStep(RifleRate * 0.4f);
+	TestEqual(TEXT("Auto early re-press waits for remaining cooldown"), Recorder.Shots.Num(), EarlyAuto);
+	Fixture.WeaponStep(RifleRate * 0.6f + 0.02f);
+	TestTrue(TEXT("Auto timer fires after remaining cooldown"), Recorder.Shots.Num() > EarlyAuto);
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	Rifle->SetInfiniteAmmo(false);
+	Fixture.WeaponStep(RifleRate * 1.2f);
+	const int32 FiniteBefore = Rifle->GetBulletCount();
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	TestEqual(TEXT("Opt-out preserves template finite consumption/auto-refill"),
+		Rifle->GetBulletCount(), FiniteBefore > 1 ? FiniteBefore - 1 : Rifle->GetMagazineSize());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsWeaponInputLifecycleTest, "MyFps.Weapons.InputLifecycleAndCleanup",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsWeaponInputLifecycleTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
+	if (!TestNotNull(TEXT("Reparented default armed BP"), Character)) { return false; }
+	FShotRecorder Recorder(Fixture.World);
+	Fixture.RebuildInputMappings();
+	UInputMappingContext* Context = GetWeaponContext(Character);
+	UEnhancedInputLocalPlayerSubsystem* Subsystem = Fixture.LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+	UEnhancedPlayerInput* PlayerInput = Cast<UEnhancedPlayerInput>(Fixture.Controller->PlayerInput);
+	if (!TestNotNull(TEXT("Runtime weapon context"), Context) || !PlayerInput || !Subsystem) { return false; }
+	TestEqual(TEXT("Only fire and three selection mappings added"), Context->GetMappings().Num(), 4);
+	Character->SelectWeaponSlot(1);
+	AShooterWeapon* Rifle = Character->GetEquippedWeapon();
+	if (!TestNotNull(TEXT("Rifle available"), Rifle)) { return false; }
+	const float Rate = Rifle->GetRefireRate();
+	auto Start = [&]()
+	{
+		Fixture.Key(EKeys::LeftMouseButton, false);
+		Fixture.WeaponStep(Rate * 1.2f);
+		const int32 Before = Recorder.Shots.Num();
+		Fixture.Key(EKeys::LeftMouseButton, true);
+		TestEqual(TEXT("Fresh lifecycle press actually fires"), Recorder.Shots.Num(), Before + 1);
+	};
+	auto Stopped = [&](const TCHAR* Label)
+	{
+		const int32 Count = Recorder.Shots.Num();
+		Fixture.WeaponStep(Rate * 2.2f);
+		TestEqual(Label, Recorder.Shots.Num(), Count);
+		TestFalse(TEXT("Rifle firing flag cleared"), Rifle->IsFiring());
+	};
+	Start();
+	Fixture.Key(EKeys::Three, true);
+	Fixture.Key(EKeys::Three, false);
+	TestEqual(TEXT("Switch while held selects launcher"), Character->GetCurrentWeaponSlot(), 2);
+	Stopped(TEXT("Switch clears old timer; new gun does not inherit held trigger"));
+	Character->SelectWeaponSlot(1);
+	Stopped(TEXT("Switching back while held does not resume rifle"));
+	Start();
+	TestTrue(TEXT("Canceled firing binding exists"), SendCanceledEvent(Character, Context, EKeys::LeftMouseButton));
+	Stopped(TEXT("Canceled stops auto"));
+	Start();
+	PlayerInput->FlushPressedKeys();
+	Stopped(TEXT("Input flush stops auto without relying on Completed"));
+	Start();
+	FCoreDelegates::ApplicationWillDeactivateDelegate.Broadcast();
+	Stopped(TEXT("Application deactivation stops auto"));
+	Start();
+	FCoreDelegates::ApplicationWillEnterBackgroundDelegate.Broadcast();
+	Stopped(TEXT("Application background stops auto"));
+	Start();
+	Fixture.Controller->SetIgnoreMoveInput(true);
+	Stopped(TEXT("Ignored movement stops firing"));
+	Fixture.Controller->ResetIgnoreMoveInput();
+	Start();
+	Character->DisableInput(Fixture.Controller);
+	Stopped(TEXT("DisableInput stops firing"));
+	Character->EnableInput(Fixture.Controller);
+	Start();
+	Fixture.RebuildInputMappings();
+	Stopped(TEXT("Control mapping rebuild stops firing"));
+	Start();
+	FModifyContextOptions Options;
+	Options.bForceImmediately = true;
+	Subsystem->RemoveMappingContext(Context, Options);
+	TestFalse(TEXT("Mapping removal immediately stops weapon"), Rifle->IsFiring());
+	Stopped(TEXT("Removed context leaves no auto timer"));
+	UInputMappingContext* DefaultContext = LoadObject<UInputMappingContext>(nullptr, TEXT("/Game/Input/IMC_Default.IMC_Default"));
+	TestTrue(TEXT("Weapon removal preserves movement IMC"), Subsystem->HasMappingContext(DefaultContext));
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	const UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(Character->InputComponent);
+	if (!Input) { return false; }
+	const int32 BindingCount = Input->GetActionEventBindings().Num();
+	Character->PawnClientRestart();
+	Fixture.RebuildInputMappings();
+	Character->PawnClientRestart();
+	Fixture.RebuildInputMappings();
+	Input = Cast<UEnhancedInputComponent>(Character->InputComponent);
+	if (!Input) { return false; }
+	TestEqual(TEXT("Restarts do not duplicate input bindings"), Input->GetActionEventBindings().Num(), BindingCount);
+	TestEqual(TEXT("Restarts do not respawn weapons"), Character->GetOwnedWeaponCount(), 3);
+	Start();
+	Fixture.Controller->UnPossess();
+	TestFalse(TEXT("Unpossess removes only owned shooting context"), Subsystem->HasMappingContext(Context));
+	Stopped(TEXT("Unpossess stops auto timer"));
+	Fixture.Controller->Possess(Character);
+	Character->PawnClientRestart();
+	Fixture.RebuildInputMappings();
+	Start();
+	Character->TakeDamage(100000.0f, FDamageEvent(), nullptr, nullptr);
+	TestTrue(TEXT("Inherited death path remains active"), Character->IsDead());
+	Stopped(TEXT("Death deactivation/DisableInput clears firing timer"));
+	TArray<TWeakObjectPtr<AShooterWeapon>> Weapons;
+	for (int32 Slot = 0; Slot < 3; ++Slot) { Weapons.Add(Character->GetWeaponInSlot(Slot)); }
+	Character->Destroy();
+	const int32 AfterDestroy = Recorder.Shots.Num();
+	Fixture.WeaponStep(Rate * 2.2f);
+	TestEqual(TEXT("Owner destruction leaves no firing timer"), Recorder.Shots.Num(), AfterDestroy);
+	for (const TWeakObjectPtr<AShooterWeapon>& Weapon : Weapons)
+	{
+		TestFalse(TEXT("Every startup weapon destroyed with owner"), Weapon.IsValid());
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsGrenadeProjectileTest, "MyFps.Weapons.LibraryGrenadeCollisionAndExplosion",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsGrenadeProjectileTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
+	if (!TestNotNull(TEXT("Reparented default armed BP"), Character)) { return false; }
+	FShotRecorder Recorder(Fixture.World);
+	Fixture.RebuildInputMappings();
+	Fixture.TickQuantumPose(1.0f / 120);
+	Fixture.Key(EKeys::Three, true);
+	Fixture.Key(EKeys::Three, false);
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	if (!TestEqual(TEXT("Launcher spawns a real library grenade"), Recorder.Shots.Num(), 1)) { return false; }
+	AShooterProjectile* Grenade = Recorder.Shots[0].Projectile.Get();
+	if (!TestNotNull(TEXT("Live grenade"), Grenade)) { return false; }
+	UProjectileMovementComponent* Movement = Grenade->FindComponentByClass<UProjectileMovementComponent>();
+	USphereComponent* Collision = Grenade->FindComponentByClass<USphereComponent>();
+	if (!Movement || !Collision) { return false; }
+	const AShooterProjectile* Defaults = Grenade->GetClass()->GetDefaultObject<AShooterProjectile>();
+	const UProjectileMovementComponent* DefaultMovement = Defaults->FindComponentByClass<UProjectileMovementComponent>();
+	const FBoolProperty* ExplodeProperty = FindFProperty<FBoolProperty>(AShooterProjectile::StaticClass(), TEXT("bExplodeOnHit"));
+	const FFloatProperty* RadiusProperty = FindFProperty<FFloatProperty>(AShooterProjectile::StaticClass(), TEXT("ExplosionRadius"));
+	if (!DefaultMovement || !ExplodeProperty || !RadiusProperty) { return false; }
+	TestTrue(TEXT("Library grenade retains explode-on-hit"), ExplodeProperty->GetPropertyValue_InContainer(Grenade));
+	TestTrue(TEXT("Library projectile movement/gravity/bounce are preserved"),
+		Movement->InitialSpeed == DefaultMovement->InitialSpeed
+		&& Movement->ProjectileGravityScale == DefaultMovement->ProjectileGravityScale
+		&& Movement->bShouldBounce == DefaultMovement->bShouldBounce);
+	TestTrue(TEXT("Actual grenade has initialized projectile velocity"), Movement->Velocity.Size() > 1);
+	const FVector Forward = Movement->Velocity.GetSafeNormal();
+	const FVector Side = FVector::CrossProduct(FVector::UpVector, Forward).GetSafeNormal();
+	if (!TestFalse(TEXT("Grenade launch has horizontal travel"), Side.IsNearlyZero())) { return false; }
+	const float FlightTime = 0.1f;
+	const FVector Impact = Grenade->GetActorLocation() + Movement->Velocity * FlightTime
+		+ FVector(0, 0, 0.5f * Movement->GetGravityZ() * FlightTime * FlightTime);
+	UBoxComponent* Wall = Fixture.AddBox(Impact, FVector(5, 1000, 1000));
+	Wall->SetWorldRotation(Forward.Rotation());
+	const float Radius = RadiusProperty->GetPropertyValue_InContainer(Grenade);
+	TestTrue(TEXT("Grenade has a useful library explosion radius"), Radius > 50);
+	const FVector PhysicsLocation = Impact + Side * FMath::Max(50.0f, Radius * 0.25f);
+	UBoxComponent* PhysicsBox = Fixture.AddBox(PhysicsLocation, FVector(10));
+	PhysicsBox->SetCollisionObjectType(ECC_PhysicsBody);
+	PhysicsBox->SetEnableGravity(false);
+	PhysicsBox->SetSimulatePhysics(true);
+	TestTrue(TEXT("Explosion fixture box has a real physics body"), PhysicsBox->IsSimulatingPhysics());
+	// Also overlap a character after the shooter is destroyed: validates the
+	// projectile's instigator guard on the actual radial damage path.
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ACharacter* Victim = Fixture.World->SpawnActor<ACharacter>(ACharacter::StaticClass(),
+		Impact - Side * FMath::Max(60.0f, Radius * 0.25f), FRotator::ZeroRotator, SpawnParams);
+	TestNotNull(TEXT("Explosion damage target"), Victim);
+	TArray<TWeakObjectPtr<AShooterWeapon>> Weapons;
+	for (int32 Slot = 0; Slot < 3; ++Slot) { Weapons.Add(Character->GetWeaponInSlot(Slot)); }
+	Fixture.Controller->UnPossess();
+	Character->Destroy();
+	Fixture.WeaponStep(0.4f);
+	TestTrue(TEXT("Real grenade movement collides and runs hit/explosion lifecycle"),
+		!Recorder.Shots[0].Projectile.IsValid() || Collision->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+	TestTrue(TEXT("Radial explosion imparts outward impulse to real physics object"),
+		FVector::DotProduct(PhysicsBox->GetPhysicsLinearVelocity(), Side) > 0.001f);
+	TestEqual(TEXT("Released/unpossessed launcher never refires"), Recorder.Shots.Num(), 1);
+	for (const TWeakObjectPtr<AShooterWeapon>& Weapon : Weapons)
+	{
+		TestFalse(TEXT("Owner teardown cleans up attached weapon actor"), Weapon.IsValid());
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsCloseWallProjectileTest, "MyFps.Weapons.CloseWallMuzzleObstruction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsCloseWallProjectileTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
+	if (!TestNotNull(TEXT("Reparented default armed BP"), Character)) { return false; }
+	FShotRecorder Recorder(Fixture.World);
+	Fixture.RebuildInputMappings();
+	Character->SelectWeaponSlot(1);
+	AShooterWeapon* Rifle = Character->GetEquippedWeapon();
+	if (!TestNotNull(TEXT("Library rifle"), Rifle)) { return false; }
+	const FNameProperty* MuzzleProperty = FindFProperty<FNameProperty>(AShooterWeapon::StaticClass(), TEXT("MuzzleSocketName"));
+	const FFloatProperty* OffsetProperty = FindFProperty<FFloatProperty>(AShooterWeapon::StaticClass(), TEXT("MuzzleOffset"));
+	if (!MuzzleProperty || !OffsetProperty) { return false; }
+	float StandingViewZ = 0;
+	for (bool bProne : {false, true})
+	{
+		if (bProne && !TestTrue(TEXT("Close-wall test enters real prone stance"), Character->ToggleProne())) { return false; }
+		Fixture.WeaponStep(Rifle->GetRefireRate() * 1.2f);
+		Fixture.TickQuantumPose(1.0f / 120);
+		FMinimalViewInfo View;
+		Fixture.CalcCamera(1.0f, View);
+		Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+		Rifle->GetFirstPersonMesh()->UpdateComponentToWorld();
+		const FVector ViewOrigin = Character->GetFirstPersonCameraComponent()->GetComponentLocation();
+		const FVector Forward = Character->GetFirstPersonCameraComponent()->GetForwardVector();
+		if (!bProne) { StandingViewZ = ViewOrigin.Z; }
+		else { TestTrue(TEXT("Obstruction origin follows lowered prone camera"), StandingViewZ - ViewOrigin.Z > 40); }
+		const FVector Muzzle = Rifle->GetFirstPersonMesh()->GetSocketLocation(MuzzleProperty->GetPropertyValue_InContainer(Rifle));
+		// A real wall 60cm from the view, intentionally behind the extended muzzle.
+		const float WallDistance = 60.0f;
+		const float WallHalfDepth = 5.0f;
+		const float FrontDepth = WallDistance - WallHalfDepth;
+		UBoxComponent* Wall = Fixture.AddBox(ViewOrigin + Forward * WallDistance, FVector(WallHalfDepth, 200, 200));
+		Wall->SetWorldRotation(Forward.Rotation());
+		const FVector Target = Character->GetWeaponTargetLocation();
+		const FVector OldSpawn = Muzzle + (Target - Muzzle).GetSafeNormal() * OffsetProperty->GetPropertyValue_InContainer(Rifle);
+		TestTrue(TEXT("Fixture exercises muzzle spawn beyond a nearby wall"),
+			FVector::DotProduct(OldSpawn - ViewOrigin, Forward) > WallDistance + WallHalfDepth);
+		const int32 Before = Recorder.Shots.Num();
+		Fixture.Key(EKeys::LeftMouseButton, true);
+		Fixture.Key(EKeys::LeftMouseButton, false);
+		if (!TestEqual(TEXT("Close-wall press spawns one actual projectile"), Recorder.Shots.Num(), Before + 1)) { return false; }
+		AShooterProjectile* Projectile = Recorder.Shots[Before].Projectile.Get();
+		if (!TestNotNull(TEXT("Live close-wall projectile"), Projectile)) { return false; }
+		USphereComponent* Collision = Projectile->FindComponentByClass<USphereComponent>();
+		if (!Collision) { return false; }
+		const float Radius = Collision->GetScaledSphereRadius();
+		const FVector Spawn = Recorder.Shots[Before].SpawnTransform.GetLocation();
+		TestTrue(TEXT("Whole projectile sphere spawns on camera side of blocker"),
+			FVector::DotProduct(Spawn - ViewOrigin, Forward) + Radius < FrontDepth + 0.1f);
+		TestTrue(TEXT("Close-wall projectile aims forward, not back from the far side"),
+			FVector::DotProduct(Recorder.Shots[Before].SpawnTransform.GetRotation().GetForwardVector(), Forward) > 0.9f);
+		// Actual world/projectile/physics ticks, stopping at the first hit rather
+		// than inspecting only a computed spawn transform or triggering NotifyHit.
+		for (int32 Frame = 0; Frame < 200 && Recorder.Shots[Before].Projectile.IsValid()
+			&& Collision->GetCollisionEnabled() != ECollisionEnabled::NoCollision; ++Frame)
+		{
+			Fixture.WeaponStep(0.001f);
+		}
+		TestTrue(TEXT("Real projectile movement hits the close blocker"),
+			!Recorder.Shots[Before].Projectile.IsValid() || Collision->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+		if (Recorder.Shots[Before].Projectile.IsValid())
+		{
+			const float HitDepth = FVector::DotProduct(Projectile->GetActorLocation() - ViewOrigin, Forward);
+			TestTrue(TEXT("Collision occurred at near wall face, never through it"),
+				HitDepth >= FrontDepth - Radius - 5.0f && HitDepth < FrontDepth + 0.1f);
+		}
+		Wall->GetOwner()->Destroy();
+	}
 	return true;
 }
 

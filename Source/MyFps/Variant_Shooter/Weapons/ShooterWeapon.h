@@ -35,8 +35,11 @@ class MYFPS_API AShooterWeapon : public AActor
 
 protected:
 
-	/** Cast pointer to the weapon owner */
-	IShooterWeaponHolder* WeaponOwner;
+	/** Re-resolve the interface through a weak UObject reference before callbacks. */
+	TWeakObjectPtr<AActor> HolderActor;
+	IShooterWeaponHolder* GetWeaponOwner() const;
+	bool CanFire() const;
+	void SetWeaponVisible(bool bVisible);
 
 	/** Type of projectiles this weapon will shoot */
 	UPROPERTY(EditAnywhere, Category="Ammo")
@@ -48,6 +51,10 @@ protected:
 
 	/** Number of bullets in the current magazine */
 	int32 CurrentBullets = 0;
+
+	/** Keep the template's finite auto-refill behavior unless explicitly opted out. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo")
+	bool bInfiniteAmmo = false;
 	
 	/** Animation montage to play when firing this weapon */
 	UPROPERTY(EditAnywhere, Category="Animation")
@@ -86,16 +93,17 @@ protected:
 	float RefireRate = 0.5f;
 
 	/** Game time of last shot fired, used to enforce refire rate on semi auto */
-	float TimeOfLastShot = 0.0f;
+	double TimeOfLastShot = -DBL_MAX;
 
 	/** If true, the weapon is currently firing */
 	bool bIsFiring = false;
+	bool bIsActive = true;
 
 	/** Timer to handle full auto refiring */
 	FTimerHandle RefireTimer;
 
 	/** Cast pawn pointer to the owner for AI perception system interactions */
-	TObjectPtr<APawn> PawnOwner;
+	TWeakObjectPtr<APawn> PawnOwner;
 
 	/** Loudness of the shot for AI perception system interactions */
 	UPROPERTY(EditAnywhere, Category="Perception", meta = (ClampMin = 0, ClampMax = 100))
@@ -151,10 +159,11 @@ protected:
 	void FireCooldownExpired();
 
 	/** Fire a projectile towards the target location */
-	virtual void FireProjectile(const FVector& TargetLocation);
+	virtual bool FireProjectile(const FVector& TargetLocation);
 
 	/** Calculates the spawn transform for projectiles shot by this weapon */
-	FTransform CalculateProjectileSpawnTransform(const FVector& TargetLocation) const;
+	/** Returns false if the player's view already overlaps a projectile blocker. */
+	bool CalculateProjectileSpawnTransform(const FVector& TargetLocation, FTransform& OutTransform) const;
 
 public:
 
@@ -177,4 +186,17 @@ public:
 
 	/** Returns the current bullet count */
 	int32 GetBulletCount() const { return CurrentBullets; }
+
+	UFUNCTION(BlueprintCallable, Category="Weapon|Ammo")
+	void SetInfiniteAmmo(bool bEnabled) { bInfiniteAmmo = bEnabled; }
+
+	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
+	bool HasInfiniteAmmo() const { return bInfiniteAmmo; }
+
+	UFUNCTION(BlueprintPure, Category="Weapon")
+	bool IsWeaponActive() const { return bIsActive; }
+
+	bool IsFiring() const { return bIsFiring; }
+	float GetRefireRate() const { return FMath::Max(RefireRate, 0.001f); }
+	bool IsFullAuto() const { return bFullAuto; }
 };

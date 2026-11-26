@@ -71,10 +71,15 @@ protected:
 	FName PlayerTag = FName("Player");
 
 	/** List of weapons picked up by the character */
-	TArray<AShooterWeapon*> OwnedWeapons;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AShooterWeapon>> OwnedWeapons;
 
 	/** Weapon currently equipped and ready to shoot with */
+	UPROPERTY(Transient)
 	TObjectPtr<AShooterWeapon> CurrentWeapon;
+
+	/** Subclasses supplying their own input bindings can opt out of template actions. */
+	bool bUseTemplateWeaponInput = true;
 
 	UPROPERTY(EditAnywhere, Category ="Destruction", meta = (ClampMin = 0, ClampMax = 10, Units = "s"))
 	float RespawnTime = 5.0f;
@@ -126,15 +131,15 @@ public:
 
 	/** Handles start firing input */
 	UFUNCTION(BlueprintCallable, Category="Input")
-	void DoStartFiring();
+	virtual void DoStartFiring();
 
 	/** Handles stop firing input */
 	UFUNCTION(BlueprintCallable, Category="Input")
-	void DoStopFiring();
+	virtual void DoStopFiring();
 
 	/** Handles switch weapon input */
 	UFUNCTION(BlueprintCallable, Category="Input")
-	void DoSwitchWeapon();
+	virtual void DoSwitchWeapon();
 
 public:
 

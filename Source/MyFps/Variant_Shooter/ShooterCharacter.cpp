@@ -13,6 +13,7 @@
 #include "Camera/CameraComponent.h"
 #include "TimerManager.h"
 #include "ShooterGameMode.h"
+#include "MyFps.h"
 
 AShooterCharacter::AShooterCharacter()
 {
@@ -36,10 +37,22 @@ void AShooterCharacter::BeginPlay()
 
 void AShooterCharacter::EndPlay(EEndPlayReason::Type EndPlayReason)
 {
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(RespawnTimer);
+	}
+	// OnDestroyed alone does not cover level removal/EndPlay.
+	for (AShooterWeapon* Weapon : OwnedWeapons)
+	{
+		if (IsValid(Weapon))
+		{
+			Weapon->DeactivateWeapon();
+			Weapon->Destroy();
+		}
+	}
+	CurrentWeapon = nullptr;
+	OwnedWeapons.Reset();
 	Super::EndPlay(EndPlayReason);
-
-	// clear the respawn timer
-	GetWorld()->GetTimerManager().ClearTimer(RespawnTimer);
 }
 
 void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -48,14 +61,19 @@ void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
 
 	// Set up action bindings
-	if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent))
+	if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent);
+		EnhancedInputComponent && bUseTemplateWeaponInput)
 	{
-		// Firing
-		EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Started, this, &AShooterCharacter::DoStartFiring);
-		EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Completed, this, &AShooterCharacter::DoStopFiring);
-
-		// Switch weapon
-		EnhancedInputComponent->BindAction(SwitchWeaponAction, ETriggerEvent::Triggered, this, &AShooterCharacter::DoSwitchWeapon);
+		if (FireAction)
+		{
+			EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Started, this, &AShooterCharacter::DoStartFiring);
+			EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Completed, this, &AShooterCharacter::DoStopFiring);
+			EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Canceled, this, &AShooterCharacter::DoStopFiring);
+		}
+		if (SwitchWeaponAction)
+		{
+			EnhancedInputComponent->BindAction(SwitchWeaponAction, ETriggerEvent::Triggered, this, &AShooterCharacter::DoSwitchWeapon);
+		}
 	}
 
 }
@@ -122,7 +140,7 @@ void AShooterCharacter::DoJumpEnd()
 void AShooterCharacter::DoStartFiring()
 {
 	// fire the current weapon
-	if (CurrentWeapon && !IsDead())
+	if (IsValid(CurrentWeapon) && !IsDead())
 	{
 		CurrentWeapon->StartFiring();
 	}
@@ -131,7 +149,7 @@ void AShooterCharacter::DoStartFiring()
 void AShooterCharacter::DoStopFiring()
 {
 	// stop firing the current weapon
-	if (CurrentWeapon && !IsDead())
+	if (IsValid(CurrentWeapon))
 	{
 		CurrentWeapon->StopFiring();
 	}
@@ -139,11 +157,15 @@ void AShooterCharacter::DoStopFiring()
 
 void AShooterCharacter::DoSwitchWeapon()
 {
+	OwnedWeapons.RemoveAll([](const TObjectPtr<AShooterWeapon>& Weapon) { return !IsValid(Weapon); });
 	// ensure we have at least two weapons two switch between
 	if (OwnedWeapons.Num() > 1 && !IsDead())
 	{
 		// deactivate the old weapon
-		CurrentWeapon->DeactivateWeapon();
+		if (IsValid(CurrentWeapon))
+		{
+			CurrentWeapon->DeactivateWeapon();
+		}
 
 		// find the index of the current weapon in the owned list
 		int32 WeaponIndex = OwnedWeapons.Find(CurrentWeapon);
@@ -176,7 +198,7 @@ void AShooterCharacter::AttachWeaponMeshes(AShooterWeapon* Weapon)
 
 	// attach the weapon meshes
 	Weapon->GetFirstPersonMesh()->AttachToComponent(GetFirstPersonMesh(), AttachmentRule, FirstPersonWeaponSocket);
-	Weapon->GetThirdPersonMesh()->AttachToComponent(GetMesh(), AttachmentRule, FirstPersonWeaponSocket);
+	Weapon->GetThirdPersonMesh()->AttachToComponent(GetMesh(), AttachmentRule, ThirdPersonWeaponSocket);
 	
 }
 
@@ -215,6 +237,11 @@ FVector AShooterCharacter::GetWeaponTargetLocation()
 
 void AShooterCharacter::AddWeaponClass(const TSubclassOf<AShooterWeapon>& WeaponClass)
 {
+	if (!WeaponClass || !GetWorld())
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: cannot add a null weapon class or spawn without a world."), *GetName());
+		return;
+	}
 	// do we already own this weapon?
 	AShooterWeapon* OwnedWeapon = FindWeaponOfType(WeaponClass);
 
@@ -229,13 +256,13 @@ void AShooterCharacter::AddWeaponClass(const TSubclassOf<AShooterWeapon>& Weapon
 
 		AShooterWeapon* AddedWeapon = GetWorld()->SpawnActor<AShooterWeapon>(WeaponClass, GetActorTransform(), SpawnParams);
 
-		if (AddedWeapon)
+		if (IsValid(AddedWeapon))
 		{
 			// add the weapon to the owned list
 			OwnedWeapons.Add(AddedWeapon);
 
 			// if we have an existing weapon, deactivate it
-			if (CurrentWeapon)
+			if (IsValid(CurrentWeapon))
 			{
 				CurrentWeapon->DeactivateWeapon();
 			}
@@ -243,6 +270,10 @@ void AShooterCharacter::AddWeaponClass(const TSubclassOf<AShooterWeapon>& Weapon
 			// switch to the new weapon
 			CurrentWeapon = AddedWeapon;
 			CurrentWeapon->ActivateWeapon(PlayerTag);
+		}
+		else
+		{
+			UE_LOG(LogMyFps, Error, TEXT("%s: failed to spawn weapon %s."), *GetName(), *GetNameSafe(WeaponClass.Get()));
 		}
 	}
 }
@@ -272,7 +303,7 @@ AShooterWeapon* AShooterCharacter::FindWeaponOfType(TSubclassOf<AShooterWeapon> 
 	// check each owned weapon
 	for (AShooterWeapon* Weapon : OwnedWeapons)
 	{
-		if (Weapon->IsA(WeaponClass))
+		if (IsValid(Weapon) && WeaponClass && Weapon->IsA(WeaponClass))
 		{
 			return Weapon;
 		}

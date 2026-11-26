@@ -123,6 +123,10 @@ void AShooterProjectile::ExplosionCheck(const FVector& ExplosionCenter)
 	// process the overlap results
 	for (const FOverlapResult& CurrentOverlap : Overlaps)
 	{
+		if (!IsValid(CurrentOverlap.GetActor()))
+		{
+			continue;
+		}
 		// overlaps may return the same actor multiple times per each component overlapped
 		// ensure we only damage each actor once by adding it to a damaged list
 		if (DamagedActors.Find(CurrentOverlap.GetActor()) == INDEX_NONE)
@@ -148,12 +152,15 @@ void AShooterProjectile::ProcessHit(AActor* HitActor, UPrimitiveComponent* HitCo
 		if (HitCharacter != GetOwner() || bDamageOwner)
 		{
 			// apply damage to the character
-			UGameplayStatics::ApplyDamage(HitCharacter, HitDamage, GetInstigator()->GetController(), this, HitDamageType);
+			// A fired grenade may outlive its shooter (death/respawn/level teardown).
+			APawn* InstigatorPawn = GetInstigator();
+			UGameplayStatics::ApplyDamage(HitCharacter, HitDamage,
+				IsValid(InstigatorPawn) ? InstigatorPawn->GetController() : nullptr, this, HitDamageType);
 		}
 	}
 
 	// have we hit a physics object?
-	if (HitComp->IsSimulatingPhysics())
+	if (IsValid(HitComp) && HitComp->IsSimulatingPhysics())
 	{
 		// give some physics impulse to the object
 		HitComp->AddImpulseAtLocation(HitDirection * PhysicsForce, HitLocation);

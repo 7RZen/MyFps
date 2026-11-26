@@ -10,7 +10,13 @@
 #include "TimerManager.h"
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/SphereComponent.h"
+#include "Camera/CameraComponent.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "MyFps.h"
 
 AShooterWeapon::AShooterWeapon()
 {
@@ -40,12 +46,16 @@ void AShooterWeapon::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// subscribe to the owner's destroyed delegate
-	GetOwner()->OnDestroyed.AddDynamic(this, &AShooterWeapon::OnOwnerDestroyed);
-
-	// cast the weapon owner
-	WeaponOwner = Cast<IShooterWeaponHolder>(GetOwner());
+	HolderActor = GetOwner();
 	PawnOwner = Cast<APawn>(GetOwner());
+	IShooterWeaponHolder* WeaponOwner = GetWeaponOwner();
+	if (!WeaponOwner || !PawnOwner.IsValid())
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: weapon requires a pawn owner implementing ShooterWeaponHolder."), *GetName());
+		Destroy();
+		return;
+	}
+	GetOwner()->OnDestroyed.AddUniqueDynamic(this, &AShooterWeapon::OnOwnerDestroyed);
 
 	// fill the first ammo clip
 	CurrentBullets = MagazineSize;
@@ -56,10 +66,16 @@ void AShooterWeapon::BeginPlay()
 
 void AShooterWeapon::EndPlay(EEndPlayReason::Type EndPlayReason)
 {
+	StopFiring();
+	bIsActive = false;
+	SetWeaponVisible(false);
+	if (AActor* Holder = HolderActor.Get())
+	{
+		Holder->OnDestroyed.RemoveDynamic(this, &AShooterWeapon::OnOwnerDestroyed);
+	}
+	HolderActor.Reset();
+	PawnOwner.Reset();
 	Super::EndPlay(EndPlayReason);
-
-	// clear the refire timer
-	GetWorld()->GetTimerManager().ClearTimer(RefireTimer);
 }
 
 void AShooterWeapon::OnOwnerDestroyed(AActor* DestroyedActor)
@@ -70,11 +86,18 @@ void AShooterWeapon::OnOwnerDestroyed(AActor* DestroyedActor)
 
 void AShooterWeapon::ActivateWeapon(const FName& OwnerTag)
 {
+	IShooterWeaponHolder* WeaponOwner = GetWeaponOwner();
+	if (!WeaponOwner || !PawnOwner.IsValid())
+	{
+		UE_LOG(LogMyFps, Warning, TEXT("%s: cannot activate without a valid holder."), *GetName());
+		return;
+	}
 	// save the owner tag for perception noise detection
 	NoiseOwnerTag = OwnerTag;
 
 	// unhide this weapon
-	SetActorHiddenInGame(false);
+	bIsActive = true;
+	SetWeaponVisible(true);
 
 	// notify the owner
 	WeaponOwner->OnWeaponActivated(this);
@@ -86,22 +109,30 @@ void AShooterWeapon::DeactivateWeapon()
 	StopFiring();
 
 	// hide the weapon
-	SetActorHiddenInGame(true);
+	bIsActive = false;
+	SetWeaponVisible(false);
 
 	// notify the owner
-	WeaponOwner->OnWeaponDeactivated(this);
+	if (IShooterWeaponHolder* WeaponOwner = GetWeaponOwner())
+	{
+		WeaponOwner->OnWeaponDeactivated(this);
+	}
 }
 
 void AShooterWeapon::StartFiring()
 {
+	if (!CanFire() || bIsFiring)
+	{
+		return;
+	}
 	// raise the firing flag
 	bIsFiring = true;
 
 	// check how much time has passed since we last shot
 	// this may be under the refire rate if the weapon shoots slow enough and the player is spamming the trigger
-	const float TimeSinceLastShot = GetWorld()->GetTimeSeconds() - TimeOfLastShot;
+	const double RemainingCooldown = GetRefireRate() - (GetWorld()->GetTimeSeconds() - TimeOfLastShot);
 
-	if (TimeSinceLastShot > RefireRate)
+	if (RemainingCooldown <= 0.0)
 	{
 		// fire the weapon right away
 		Fire();
@@ -111,7 +142,7 @@ void AShooterWeapon::StartFiring()
 		// if we're full auto, schedule the next shot
 		if (bFullAuto)
 		{
-			GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::Fire, TimeSinceLastShot, false);
+			GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::Fire, static_cast<float>(RemainingCooldown), false);
 		}
 
 	}
@@ -123,35 +154,55 @@ void AShooterWeapon::StopFiring()
 	bIsFiring = false;
 
 	// clear the refire timer
-	GetWorld()->GetTimerManager().ClearTimer(RefireTimer);
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(RefireTimer);
+	}
 }
 
 void AShooterWeapon::Fire()
 {
 	// ensure the player still wants to fire. They may have let go of the trigger
-	if (!bIsFiring)
+	if (!bIsFiring || !CanFire())
 	{
+		StopFiring();
+		return;
+	}
+	// All entry points, including an early timer, obey the same cooldown.
+	const double RemainingCooldown = GetRefireRate() - (GetWorld()->GetTimeSeconds() - TimeOfLastShot);
+	if (RemainingCooldown > 0.0)
+	{
+		if (bFullAuto)
+		{
+			GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::Fire, static_cast<float>(RemainingCooldown), false);
+		}
 		return;
 	}
 	
 	// fire a projectile at the target
-	FireProjectile(WeaponOwner->GetWeaponTargetLocation());
-
-	// update the time of our last shot
-	TimeOfLastShot = GetWorld()->GetTimeSeconds();
+	IShooterWeaponHolder* WeaponOwner = GetWeaponOwner();
+	if (!FireProjectile(WeaponOwner->GetWeaponTargetLocation()))
+	{
+		StopFiring();
+		return;
+	}
+	if (!CanFire() || !bIsFiring)
+	{
+		return; // A holder callback may have switched/destroyed/disabled the weapon.
+	}
 
 	// make noise so the AI perception system can hear us
-	MakeNoise(ShotLoudness, PawnOwner, PawnOwner->GetActorLocation(), ShotNoiseRange, NoiseOwnerTag);
+	MakeNoise(ShotLoudness, PawnOwner.Get(), PawnOwner->GetActorLocation(), ShotNoiseRange, NoiseOwnerTag);
 
 	// are we full auto?
 	if (bFullAuto)
 	{
 		// schedule the next shot
-		GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::Fire, RefireRate, false);
+		GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::Fire, GetRefireRate(), false);
 	} else {
 
 		// for semi-auto weapons, schedule the cooldown notification
-		GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::FireCooldownExpired, RefireRate, false);
+		GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::FireCooldownExpired, GetRefireRate(), false);
 
 	}
 }
@@ -159,61 +210,175 @@ void AShooterWeapon::Fire()
 void AShooterWeapon::FireCooldownExpired()
 {
 	// notify the owner
-	WeaponOwner->OnSemiWeaponRefire();
+	bIsFiring = false; // Preserve the template AI's cooldown callback -> StartFiring loop.
+	if (CanFire())
+	{
+		GetWeaponOwner()->OnSemiWeaponRefire();
+	}
 }
 
-void AShooterWeapon::FireProjectile(const FVector& TargetLocation)
+bool AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 {
+	if (!ProjectileClass)
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: no ProjectileClass assigned."), *GetName());
+		return false;
+	}
 	// get the projectile transform
-	FTransform ProjectileTransform = CalculateProjectileSpawnTransform(TargetLocation);
+	FTransform ProjectileTransform;
+	if (!CalculateProjectileSpawnTransform(TargetLocation, ProjectileTransform))
+	{
+		return false;
+	}
 	
 	// spawn the projectile
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	SpawnParams.TransformScaleMethod = ESpawnActorScaleMethod::OverrideRootScale;
 	SpawnParams.Owner = GetOwner();
-	SpawnParams.Instigator = PawnOwner;
+	SpawnParams.Instigator = PawnOwner.Get();
 
 	AShooterProjectile* Projectile = GetWorld()->SpawnActor<AShooterProjectile>(ProjectileClass, ProjectileTransform, SpawnParams);
 
 	// set the noise tag on the projectile
-	if (Projectile)
+	if (!IsValid(Projectile))
 	{
-		Projectile->SetNoiseTag(NoiseOwnerTag);
+		UE_LOG(LogMyFps, Error, TEXT("%s: failed to spawn projectile %s."), *GetName(), *GetNameSafe(ProjectileClass.Get()));
+		return false;
+	}
+	Projectile->SetNoiseTag(NoiseOwnerTag);
+	// Commit cooldown and ammo before external callbacks can re-enter firing.
+	TimeOfLastShot = GetWorld()->GetTimeSeconds();
+	if (!bInfiniteAmmo)
+	{
+		--CurrentBullets;
+		if (CurrentBullets <= 0)
+		{
+			CurrentBullets = MagazineSize;
+		}
 	}
 
 	// play the firing montage
-	WeaponOwner->PlayFiringMontage(FiringMontage);
+	if (IShooterWeaponHolder* WeaponOwner = GetWeaponOwner())
+	{
+		WeaponOwner->PlayFiringMontage(FiringMontage);
+	}
 
 	// add recoil
-	WeaponOwner->AddWeaponRecoil(FiringRecoil);
-
-	// consume bullets
-	--CurrentBullets;
-
-	// if the clip is depleted, reload it
-	if (CurrentBullets <= 0)
+	if (IShooterWeaponHolder* WeaponOwner = GetWeaponOwner())
 	{
-		CurrentBullets = MagazineSize;
+		WeaponOwner->AddWeaponRecoil(FiringRecoil);
 	}
 
 	// update the weapon HUD
-	WeaponOwner->UpdateWeaponHUD(CurrentBullets, MagazineSize);
+	if (IShooterWeaponHolder* WeaponOwner = GetWeaponOwner())
+	{
+		WeaponOwner->UpdateWeaponHUD(CurrentBullets, MagazineSize);
+	}
+	return true;
 }
 
-FTransform AShooterWeapon::CalculateProjectileSpawnTransform(const FVector& TargetLocation) const
+IShooterWeaponHolder* AShooterWeapon::GetWeaponOwner() const
+{
+	return HolderActor.IsValid() ? Cast<IShooterWeaponHolder>(HolderActor.Get()) : nullptr;
+}
+
+bool AShooterWeapon::CanFire() const
+{
+	if (!bIsActive || IsActorBeingDestroyed() || !GetWorld() || !GetWeaponOwner() || !PawnOwner.IsValid())
+	{
+		return false;
+	}
+	// AI holders do not have player input stacks.
+	if (Cast<APlayerController>(PawnOwner->GetController()))
+	{
+		if (const ACharacter* Character = Cast<ACharacter>(PawnOwner.Get()))
+		{
+			const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+			if (!Movement || !Movement->IsActive() || Movement->MovementMode == MOVE_None)
+			{
+				return false;
+			}
+		}
+		return PawnOwner->InputEnabled() && !PawnOwner->IsMoveInputIgnored();
+	}
+	return true;
+}
+
+void AShooterWeapon::SetWeaponVisible(bool bVisible)
+{
+	SetActorHiddenInGame(!bVisible);
+	// Meshes are reparented to the holder, not the weapon root. Explicitly update
+	// both mesh flags, without overwriting library effect children's own visibility.
+	FirstPersonMesh->SetHiddenInGame(!bVisible);
+	ThirdPersonMesh->SetHiddenInGame(!bVisible);
+	FirstPersonMesh->SetVisibility(bVisible);
+	ThirdPersonMesh->SetVisibility(bVisible);
+}
+
+bool AShooterWeapon::CalculateProjectileSpawnTransform(const FVector& TargetLocation, FTransform& OutTransform) const
 {
 	// find the muzzle location
 	const FVector MuzzleLoc = FirstPersonMesh->GetSocketLocation(MuzzleSocketName);
 
 	// calculate the spawn location ahead of the muzzle
-	const FVector SpawnLoc = MuzzleLoc + ((TargetLocation - MuzzleLoc).GetSafeNormal() * MuzzleOffset);
+	FVector SpawnLoc = MuzzleLoc + ((TargetLocation - MuzzleLoc).GetSafeNormal() * MuzzleOffset);
 
-	// find the aim rotation vector while applying some variance to the target 
-	const FRotator AimRot = UKismetMathLibrary::FindLookAtRotation(SpawnLoc, TargetLocation + (UKismetMathLibrary::RandomUnitVector() * AimVariance));
+	bool bClampedToView = false;
+	FVector ViewForward = FVector::ZeroVector;
+	// Only the camera-anchored player path needs this correction. Template hand
+	// attachments and AI retain their original muzzle/aim behavior.
+	const UCameraComponent* Camera = Cast<UCameraComponent>(FirstPersonMesh->GetAttachParent());
+	if (Camera && PawnOwner.IsValid() && Cast<APlayerController>(PawnOwner->GetController()))
+	{
+		const AShooterProjectile* Defaults = ProjectileClass ? ProjectileClass->GetDefaultObject<AShooterProjectile>() : nullptr;
+		const USphereComponent* Collision = Defaults ? Defaults->FindComponentByClass<USphereComponent>() : nullptr;
+		if (!Collision)
+		{
+			UE_LOG(LogMyFps, Error, TEXT("%s: projectile has no sphere collision for safe muzzle spawning."), *GetName());
+			return false;
+		}
+		// Projectiles spawn with OverrideRootScale and unit scale; use the root
+		// sphere's unscaled radius and actual collision responses, not a fixed size.
+		const float Radius = Collision->GetUnscaledSphereRadius();
+		FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(PlayerMuzzleObstruction), false);
+		QueryParams.AddIgnoredActor(this);
+		QueryParams.AddIgnoredActor(PawnOwner.Get());
+		QueryParams.AddIgnoredActor(GetOwner());
+		FHitResult Obstruction;
+		const FVector ViewOrigin = Camera->GetComponentLocation();
+		ViewForward = Camera->GetForwardVector();
+		if (GetWorld()->SweepSingleByChannel(Obstruction, ViewOrigin, SpawnLoc, FQuat::Identity,
+			Collision->GetCollisionObjectType(), FCollisionShape::MakeSphere(Radius), QueryParams,
+			FCollisionResponseParams(Collision->GetCollisionResponseToChannels())))
+		{
+			if (Obstruction.bStartPenetrating)
+			{
+				UE_LOG(LogMyFps, Warning, TEXT("%s: no room at the player's view to spawn a projectile."), *GetName());
+				return false;
+			}
+			// The sweep verified sphere clearance at the view origin. Use that
+			// on-axis origin in close quarters so the shot follows the crosshair,
+			// rather than aiming sideways from an off-axis center near the wall.
+			SpawnLoc = ViewOrigin;
+			bClampedToView = true;
+		}
+	}
+
+	// Preserve library variance for normal muzzle spawning, but aim directly at
+	// the camera target when obstructed: random offsets can dwarf nearby targets.
+	FVector AimDirection = bClampedToView
+		? TargetLocation - SpawnLoc
+		: TargetLocation + (UKismetMathLibrary::RandomUnitVector() * AimVariance) - SpawnLoc;
+	if (bClampedToView && (AimDirection.IsNearlyZero() || FVector::DotProduct(AimDirection, ViewForward) <= 0.0f))
+	{
+		AimDirection = ViewForward; // A near camera target must never fire backwards.
+	}
+	const FRotator AimRot = AimDirection.Rotation();
 
 	// return the built transform
-	return FTransform(AimRot, SpawnLoc, FVector::OneVector);
+	OutTransform = FTransform(AimRot, SpawnLoc, FVector::OneVector);
+	return true;
 }
 
 const TSubclassOf<UAnimInstance>& AShooterWeapon::GetFirstPersonAnimInstanceClass() const
