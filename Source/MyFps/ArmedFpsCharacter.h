@@ -14,8 +14,13 @@ struct MYFPS_API FArmedWeaponPresentation
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Weapons")
+	/** Legacy serialized camera offset; deliberately unused by hand attachment. */
+	UPROPERTY(meta=(DeprecatedProperty, DeprecationMessage="Use FirstPersonHandTransform in weapon socket space."))
 	FTransform FirstPersonCameraTransform = FTransform(FRotator(0, -90, 0), FVector(35, 15, -15));
+
+	/** Fine tuning relative to the authored Weapon socket, not the camera or hand bone. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Weapons", meta=(DisplayName="First Person Socket-Space Transform"))
+	FTransform FirstPersonHandTransform = FTransform::Identity;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Weapons")
 	FTransform ThirdPersonHandTransform = FTransform(FRotator(9, 84.276, 0), FVector(-6.951, 3.205, -1.493));
@@ -37,7 +42,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapons|Loadout")
 	bool bInfiniteStartingAmmo = true;
 
-	/** Matches StartingWeaponClasses; FP relative to camera, TP to ThirdPersonWeaponSocket. */
+	/** Matches StartingWeaponClasses; FP relative to FirstPersonWeaponSocket, TP to ThirdPersonWeaponSocket. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapons|Presentation", meta=(EditFixedSize))
 	TArray<FArmedWeaponPresentation> WeaponSlotPresentation;
 

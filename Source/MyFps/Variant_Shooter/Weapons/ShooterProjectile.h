@@ -27,6 +27,9 @@ class MYFPS_API AShooterProjectile : public AActor
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	UProjectileMovementComponent* ProjectileMovement;
 
+	/** Exact shooter movement component to clean up even if the instigator changes. */
+	TWeakObjectPtr<UPrimitiveComponent> MovementIgnoredShooterRoot;
+
 protected:
 
 	/** Loudness of the AI perception noise done by this projectile on hit */

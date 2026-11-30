@@ -38,18 +38,40 @@ AShooterProjectile::AShooterProjectile()
 
 void AShooterProjectile::BeginPlay()
 {
+	// Movement ignores are directional. A hand-animated muzzle can spawn inside
+	// the shooter: ignoring only its pawn on our sweep still lets its movement
+	// capsule depenetrate against this projectile and shove the shooter.
+	// Set up both directions before Blueprint BeginPlay can run movement queries.
+	if (APawn* Shooter = GetInstigator())
+	{
+		CollisionComponent->IgnoreActorWhenMoving(Shooter, true);
+		if (UPrimitiveComponent* ShooterRoot = Cast<UPrimitiveComponent>(Shooter->GetRootComponent()))
+		{
+			MovementIgnoredShooterRoot = ShooterRoot;
+			ShooterRoot->IgnoreActorWhenMoving(this, true);
+		}
+	}
+
 	Super::BeginPlay();
-	
-	// ignore the pawn that shot this projectile
-	CollisionComponent->IgnoreActorWhenMoving(GetInstigator(), true);
 }
 
 void AShooterProjectile::EndPlay(EEndPlayReason::Type EndPlayReason)
 {
-	Super::EndPlay(EndPlayReason);
+	// Infinite-ammo streams must not accumulate projectiles on the shooter's
+	// movement ignore list. The weak component also tolerates shooter teardown.
+	if (UPrimitiveComponent* ShooterRoot = MovementIgnoredShooterRoot.Get())
+	{
+		ShooterRoot->IgnoreActorWhenMoving(this, false);
+	}
+	MovementIgnoredShooterRoot.Reset();
 
 	// clear the destruction timer
-	GetWorld()->GetTimerManager().ClearTimer(DestructionTimer);
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(DestructionTimer);
+	}
+
+	Super::EndPlay(EndPlayReason);
 }
 
 void AShooterProjectile::NotifyHit(class UPrimitiveComponent* MyComp, AActor* Other, class UPrimitiveComponent* OtherComp, bool bSelfMoved, FVector HitLocation, FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit)

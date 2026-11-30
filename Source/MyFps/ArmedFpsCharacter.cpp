@@ -1,7 +1,6 @@
 #include "ArmedFpsCharacter.h"
 #include "MyFps.h"
 #include "Variant_Shooter/Weapons/ShooterWeapon.h"
-#include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -16,16 +15,20 @@
 AArmedFpsCharacter::AArmedFpsCharacter()
 {
 	bUseTemplateWeaponInput = false;
+	FirstPersonWeaponSocket = TEXT("Weapon");
 	ThirdPersonWeaponSocket = TEXT("hand_r");
 	StartingWeaponClasses.SetNum(3);
 	WeaponSlotPresentation.SetNum(3);
-	WeaponSlotPresentation[0].FirstPersonCameraTransform.SetLocation(FVector(30, 12, -10));
-	WeaponSlotPresentation[1].FirstPersonCameraTransform.SetLocation(FVector(40, 14, -14));
-	WeaponSlotPresentation[2].FirstPersonCameraTransform.SetLocation(FVector(45, 14, -16));
 }
 
 void AArmedFpsCharacter::BeginPlay()
 {
+	// Older saved player Blueprints may retain the template socket, which does
+	// not exist on Quantum. Migrate that name without changing authored offsets.
+	if (FirstPersonWeaponSocket == TEXT("HandGrip_R"))
+	{
+		FirstPersonWeaponSocket = TEXT("Weapon");
+	}
 	Super::BeginPlay();
 	StartingWeapons.SetNum(3);
 	if (!bLoadoutInitialized)
@@ -140,24 +143,38 @@ void AArmedFpsCharacter::AttachWeaponMeshes(AShooterWeapon* Weapon)
 {
 	if (!IsValid(Weapon)) { return; }
 	const FAttachmentTransformRules Rules(EAttachmentRule::SnapToTarget, false);
-	Weapon->AttachToActor(this, Rules);
+	if (!Weapon->AttachToActor(this, Rules))
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: failed to attach weapon actor %s."), *GetName(), *Weapon->GetName());
+	}
 	const int32 Slot = StartingWeaponClasses.IndexOfByPredicate(
 		[Weapon](const TSubclassOf<AShooterWeapon>& Class) { return Class && Weapon->GetClass() == Class.Get(); });
 	const FArmedWeaponPresentation Presentation = WeaponSlotPresentation.IsValidIndex(Slot)
 		? WeaponSlotPresentation[Slot] : FArmedWeaponPresentation();
-	Weapon->GetFirstPersonMesh()->AttachToComponent(GetFirstPersonCameraComponent(), Rules);
-	Weapon->GetFirstPersonMesh()->SetRelativeTransform(Presentation.FirstPersonCameraTransform);
-	if (GetMesh()->DoesSocketExist(ThirdPersonWeaponSocket))
+	if (IsValid(GetFirstPersonMesh()) && GetFirstPersonMesh()->DoesSocketExist(FirstPersonWeaponSocket)
+		&& Weapon->GetFirstPersonMesh()->AttachToComponent(GetFirstPersonMesh(), Rules, FirstPersonWeaponSocket))
 	{
-		Weapon->GetThirdPersonMesh()->AttachToComponent(GetMesh(), Rules, ThirdPersonWeaponSocket);
+		// Quantum's socket already contains the hand/grip correction.
+		Weapon->GetFirstPersonMesh()->SetRelativeTransform(Presentation.FirstPersonHandTransform);
+	}
+	else
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: cannot attach %s to first-person weapon socket %s; hiding its FP visual."),
+			*GetName(), *Weapon->GetName(), *FirstPersonWeaponSocket.ToString());
+		Weapon->GetFirstPersonMesh()->SetVisibility(false, true);
+		Weapon->GetFirstPersonMesh()->SetHiddenInGame(true, true);
+	}
+	if (IsValid(GetMesh()) && GetMesh()->DoesSocketExist(ThirdPersonWeaponSocket)
+		&& Weapon->GetThirdPersonMesh()->AttachToComponent(GetMesh(), Rules, ThirdPersonWeaponSocket))
+	{
 		Weapon->GetThirdPersonMesh()->SetRelativeTransform(Presentation.ThirdPersonHandTransform);
 	}
 	else
 	{
-		UE_LOG(LogMyFps, Error, TEXT("%s: missing third-person weapon socket/bone %s."),
-			*GetName(), *ThirdPersonWeaponSocket.ToString());
-		Weapon->GetThirdPersonMesh()->AttachToComponent(GetMesh(), Rules);
+		UE_LOG(LogMyFps, Error, TEXT("%s: cannot attach %s to third-person weapon socket/bone %s; hiding its TP visual."),
+			*GetName(), *Weapon->GetName(), *ThirdPersonWeaponSocket.ToString());
 		Weapon->GetThirdPersonMesh()->SetVisibility(false, true);
+		Weapon->GetThirdPersonMesh()->SetHiddenInGame(true, true);
 	}
 }
 
@@ -167,9 +184,21 @@ void AArmedFpsCharacter::OnWeaponActivated(AShooterWeapon* Weapon)
 	{
 		Weapon->SetInfiniteAmmo(bInfiniteStartingAmmo);
 		UpdateWeaponHUD(Weapon->GetBulletCount(), Weapon->GetMagazineSize());
-		if (!GetMesh()->DoesSocketExist(ThirdPersonWeaponSocket))
+		// ActivateWeapon unhides both meshes. Never expose a failed attachment at
+		// the actor origin (or a previous parent), including after slot switches.
+		if (!IsValid(GetFirstPersonMesh()) || !GetFirstPersonMesh()->DoesSocketExist(FirstPersonWeaponSocket)
+			|| Weapon->GetFirstPersonMesh()->GetAttachParent() != GetFirstPersonMesh()
+			|| Weapon->GetFirstPersonMesh()->GetAttachSocketName() != FirstPersonWeaponSocket)
+		{
+			Weapon->GetFirstPersonMesh()->SetVisibility(false, true);
+			Weapon->GetFirstPersonMesh()->SetHiddenInGame(true, true);
+		}
+		if (!IsValid(GetMesh()) || !GetMesh()->DoesSocketExist(ThirdPersonWeaponSocket)
+			|| Weapon->GetThirdPersonMesh()->GetAttachParent() != GetMesh()
+			|| Weapon->GetThirdPersonMesh()->GetAttachSocketName() != ThirdPersonWeaponSocket)
 		{
 			Weapon->GetThirdPersonMesh()->SetVisibility(false, true);
+			Weapon->GetThirdPersonMesh()->SetHiddenInGame(true, true);
 		}
 	}
 	// Intentionally do not call Super: preserve Quantum body AnimClass and no-head leader.

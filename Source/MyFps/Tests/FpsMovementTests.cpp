@@ -13,6 +13,7 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
 #include "Camera/CameraComponent.h"
+#include "CollisionQueryParams.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -864,7 +865,9 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("FP hidden-in-game flag switches"), static_cast<bool>(Other->GetFirstPersonMesh()->bHiddenInGame), OtherSlot != Slot);
 			TestEqual(TEXT("TP hidden-in-game flag switches"), static_cast<bool>(Other->GetThirdPersonMesh()->bHiddenInGame), OtherSlot != Slot);
 		}
-		TestTrue(TEXT("FP weapon is attached to camera"), Weapon->GetFirstPersonMesh()->GetAttachParent() == Character->GetFirstPersonCameraComponent());
+		TestTrue(TEXT("FP weapon is attached to Quantum's animated grip socket"),
+			Weapon->GetFirstPersonMesh()->GetAttachParent() == Character->GetFirstPersonMesh()
+			&& Weapon->GetFirstPersonMesh()->GetAttachSocketName() == TEXT("Weapon"));
 		TestTrue(TEXT("TP weapon is attached to configured body hand"),
 			Weapon->GetThirdPersonMesh()->GetAttachParent() == Character->GetMesh()
 			&& Weapon->GetThirdPersonMesh()->GetAttachSocketName() == TEXT("hand_r"));
@@ -889,18 +892,36 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 	const FName MuzzleSocket = MuzzleProperty->GetPropertyValue_InContainer(Pistol);
 	TestTrue(TEXT("Library pistol has a real muzzle socket"), Pistol->GetFirstPersonMesh()->DoesSocketExist(MuzzleSocket));
 	const FVector Muzzle = Pistol->GetFirstPersonMesh()->GetSocketLocation(MuzzleSocket);
-	const FVector AimDirection = (Character->GetWeaponTargetLocation() - Muzzle).GetSafeNormal();
+	const FVector AimTarget = Character->GetWeaponTargetLocation();
+	const FVector AimDirection = (AimTarget - Muzzle).GetSafeNormal();
 	const FVector ExpectedSpawn = Muzzle + AimDirection * OffsetProperty->GetPropertyValue_InContainer(Pistol);
+	const FVector ViewOrigin = Character->GetFirstPersonCameraComponent()->GetComponentLocation();
 	TestTrue(TEXT("No fixture game time has advanced before first press"), Fixture.World->GetTimeSeconds() < Pistol->GetRefireRate());
 	Fixture.Key(EKeys::LeftMouseButton, true);
 	if (!TestEqual(TEXT("Immediate first press actually spawns a projectile"), Recorder.Shots.Num(), 1)) { return false; }
 	AShooterProjectile* FirstProjectile = Recorder.Shots[0].Projectile.Get();
 	if (!TestNotNull(TEXT("Spawned library projectile is live"), FirstProjectile)) { return false; }
 	TestTrue(TEXT("Projectile is owned/instigated by player"), FirstProjectile->GetOwner() == Character && FirstProjectile->GetInstigator() == Character);
-	TestTrue(TEXT("Projectile spawns ahead of library muzzle"), Recorder.Shots[0].SpawnTransform.GetLocation().Equals(ExpectedSpawn, 0.1f));
-	TestTrue(TEXT("Projectile points toward camera aim"), FVector::DotProduct(Recorder.Shots[0].SpawnTransform.GetRotation().GetForwardVector(), AimDirection) > 0.98f);
 	const USphereComponent* FirstCollision = FirstProjectile->FindComponentByClass<USphereComponent>();
 	if (!TestNotNull(TEXT("Library bullet collision sphere"), FirstCollision)) { return false; }
+	// A low animated hand can put the muzzle path through the fixture floor.
+	// Require the exact safe origin, not an unconditional camera/muzzle fallback.
+	FCollisionQueryParams MuzzleQuery(SCENE_QUERY_STAT(TestAnimatedMuzzleClearance), false);
+	MuzzleQuery.AddIgnoredActor(Character);
+	MuzzleQuery.AddIgnoredActor(Pistol);
+	MuzzleQuery.AddIgnoredActor(FirstProjectile);
+	FHitResult MuzzleObstruction;
+	const bool bMuzzleBlocked = Fixture.World->SweepSingleByChannel(MuzzleObstruction, ViewOrigin, ExpectedSpawn,
+		FQuat::Identity, FirstCollision->GetCollisionObjectType(),
+		FCollisionShape::MakeSphere(FirstCollision->GetUnscaledSphereRadius()), MuzzleQuery,
+		FCollisionResponseParams(FirstCollision->GetCollisionResponseToChannels()));
+	TestFalse(TEXT("Standing camera has projectile sphere clearance"), MuzzleObstruction.bStartPenetrating);
+	const FVector SafeSpawn = bMuzzleBlocked ? ViewOrigin : ExpectedSpawn;
+	TestTrue(TEXT("Projectile uses animated muzzle unless the actual sphere path is obstructed"),
+		Recorder.Shots[0].SpawnTransform.GetLocation().Equals(SafeSpawn, 0.1f));
+	TestTrue(TEXT("Projectile points toward camera aim"),
+		FVector::DotProduct(Recorder.Shots[0].SpawnTransform.GetRotation().GetForwardVector(),
+			(AimTarget - SafeSpawn).GetSafeNormal()) > 0.98f);
 	TestTrue(TEXT("Projectile ignores shooter during movement"), FirstCollision->GetMoveIgnoreActors().Contains(Character));
 	// Aim subsequent refire tests up and away from the fixture's player, avoiding
 	// self-damage from library grenade settings without altering those settings.
@@ -976,6 +997,164 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 	Fixture.Key(EKeys::LeftMouseButton, false);
 	TestEqual(TEXT("Opt-out preserves template finite consumption/auto-refill"),
 		Rifle->GetBulletCount(), FiniteBefore > 1 ? FiniteBefore - 1 : Rifle->GetMagazineSize());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsAnimatedHandWeaponTest, "MyFps.Weapons.AnimatedHandAttachment",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsAnimatedHandWeaponTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
+	if (!TestNotNull(TEXT("Actual saved Quantum player is armed"), Character)) { return false; }
+	USkeletalMeshComponent* Body = Character->GetMesh();
+	USkeletalMeshComponent* Follower = Character->GetFirstPersonMesh();
+	UCameraComponent* Camera = Character->GetFirstPersonCameraComponent();
+	UQuantumLocomotionAnimInstance* Anim = Cast<UQuantumLocomotionAnimInstance>(Body->GetAnimInstance());
+	if (!TestNotNull(TEXT("Actual Quantum animation evaluator"), Anim)
+		|| !TestTrue(TEXT("Quantum meshes provide the authored Weapon socket"),
+			Body->DoesSocketExist(TEXT("Weapon")) && Follower->DoesSocketExist(TEXT("Weapon")))
+		|| !TestEqual(TEXT("Three saved slot presentations"), Character->WeaponSlotPresentation.Num(), 3)) { return false; }
+	const FTransform BodyRelative = Body->GetRelativeTransform();
+	const FVector CameraRelativeLocation = Camera->GetRelativeLocation();
+	Fixture.RebuildInputMappings();
+	Fixture.TickQuantumPose(1.0f / 120);
+	FShotRecorder Recorder(Fixture.World);
+	const FKey Keys[] = { EKeys::One, EKeys::Two, EKeys::Three };
+	for (int32 Slot = 0; Slot < 3; ++Slot)
+	{
+		Fixture.Key(Keys[Slot], true);
+		Fixture.Key(Keys[Slot], false);
+		AShooterWeapon* Weapon = Character->GetEquippedWeapon();
+		if (!TestNotNull(TEXT("Number key equips a real library gun"), Weapon)
+			|| !TestEqual(TEXT("Number key keeps fixed slot order"), Character->GetCurrentWeaponSlot(), Slot)) { return false; }
+		USkeletalMeshComponent* Gun = Weapon->GetFirstPersonMesh();
+		FArmedWeaponPresentation& Presentation = Character->WeaponSlotPresentation[Slot];
+		TestTrue(TEXT("New hand offset defaults to identity despite saved camera offsets"),
+			Presentation.FirstPersonHandTransform.Equals(FTransform::Identity, 0.001f));
+
+		auto CheckGrip = [this, Body, Follower, Weapon, Gun, &Presentation]()
+		{
+			TestTrue(TEXT("FP gun stays on follower Weapon socket, never camera"),
+				Gun->GetAttachParent() == Follower && Gun->GetAttachSocketName() == TEXT("Weapon"));
+			const FTransform Hand = Follower->GetSocketTransform(TEXT("Weapon"));
+			TestTrue(TEXT("Follower hand reads the current evaluated body pose"),
+				Hand.Equals(Body->GetSocketTransform(TEXT("Weapon")), 0.02f));
+			TestTrue(TEXT("Actual gun world transform follows evaluated hand plus socket-space adjustment"),
+				Gun->GetComponentTransform().Equals(Presentation.FirstPersonHandTransform * Hand, 0.02f));
+			TestTrue(TEXT("Gun's hand-relative transform is constant"),
+				Gun->GetRelativeTransform().Equals(Presentation.FirstPersonHandTransform, 0.001f));
+			TestTrue(TEXT("TP hand_r plus grip offset matches the authored Weapon socket"),
+				Weapon->GetThirdPersonMesh()->GetComponentTransform().Equals(
+					Body->GetSocketTransform(TEXT("Weapon")), 0.02f));
+		};
+		CheckGrip();
+
+		// Old Blueprint camera offsets must never become socket-space offsets.
+		const FTransform LegacyOffset = Presentation.FirstPersonCameraTransform;
+		Presentation.FirstPersonCameraTransform = FTransform(FRotator(60, 120, 30), FVector(900, -800, 700));
+		Character->AttachWeaponMeshes(Weapon);
+		Weapon->ActivateWeapon(TEXT("Player"));
+		CheckGrip();
+		Presentation.FirstPersonCameraTransform = LegacyOffset;
+		// Exercise the new, deliberately separate per-slot fine-tuning contract.
+		Presentation.FirstPersonHandTransform = FTransform(FRotator(2, 3, 1), FVector(1, -2, 0.5f));
+		Character->AttachWeaponMeshes(Weapon);
+		Weapon->ActivateWeapon(TEXT("Player"));
+		CheckGrip();
+		Presentation.FirstPersonHandTransform = FTransform::Identity;
+		Character->AttachWeaponMeshes(Weapon);
+		Weapon->ActivateWeapon(TEXT("Player"));
+
+		for (bool bWalking : {true, false})
+		{
+			Character->SetWalking(bWalking);
+			Fixture.QuantumStep(0.5f, true);
+			TestTrue(TEXT("Real movement selects the imported walk/run animation"),
+				Anim->GetAnimationAsset() == (bWalking ? Anim->WalkAnimation : Anim->RunAnimation));
+			const FTransform InitialHand = Follower->GetSocketTransform(TEXT("Weapon"), RTS_Component);
+			const FTransform InitialGun = Gun->GetComponentTransform().GetRelativeTransform(Follower->GetComponentTransform());
+			const FTransform InitialCameraGun = Gun->GetComponentTransform().GetRelativeTransform(Camera->GetComponentTransform());
+			bool bHandMoved = false;
+			bool bGunMoved = false;
+			bool bGunMovedRelativeToCamera = false;
+			for (int32 Sample = 0; Sample < 4; ++Sample)
+			{
+				Fixture.QuantumStep(0.06f, true);
+				CheckGrip(); // Do not manually refresh the gun: catch stale child/socket transforms.
+				bHandMoved |= !InitialHand.Equals(Follower->GetSocketTransform(TEXT("Weapon"), RTS_Component), 0.01f);
+				bGunMoved |= !InitialGun.Equals(
+					Gun->GetComponentTransform().GetRelativeTransform(Follower->GetComponentTransform()), 0.01f);
+				bGunMovedRelativeToCamera |= !InitialCameraGun.Equals(
+					Gun->GetComponentTransform().GetRelativeTransform(Camera->GetComponentTransform()), 0.01f);
+			}
+			TestTrue(TEXT("Evaluated imported animation actually moves the hand, excluding capsule translation"), bHandMoved);
+			TestTrue(TEXT("Actual gun follows that animated motion, excluding capsule translation"), bGunMoved);
+			TestTrue(TEXT("Gun is not a static camera-space overlay"), bGunMovedRelativeToCamera);
+		}
+		Fixture.QuantumStep(0.3f);
+		FMinimalViewInfo View;
+		Camera->GetCameraView(0, View);
+		const FTransform GunBeforeLook = Gun->GetComponentTransform();
+		const FTransform HandBeforeLook = Follower->GetSocketTransform(TEXT("Weapon"));
+		const FVector CameraForwardBeforeLook = Camera->GetForwardVector();
+		const FRotator OriginalControlRotation = Fixture.Controller->GetControlRotation();
+		Fixture.Controller->SetControlRotation(FRotator(45, OriginalControlRotation.Yaw, 0));
+		Camera->GetCameraView(0, View); // Camera-only look, with no animation/capsule update.
+		TestTrue(TEXT("Control pitch actually changes the view"),
+			!CameraForwardBeforeLook.Equals(Camera->GetForwardVector(), 0.01f));
+		TestTrue(TEXT("Camera-only pitch cannot carry the gun independently of the animated hand"),
+			GunBeforeLook.Equals(Gun->GetComponentTransform(), 0.001f)
+			&& HandBeforeLook.Equals(Follower->GetSocketTransform(TEXT("Weapon")), 0.001f));
+		const FVector Target = Character->GetWeaponTargetLocation();
+		const int32 Before = Recorder.Shots.Num();
+		Fixture.Key(EKeys::LeftMouseButton, true);
+		Fixture.Key(EKeys::LeftMouseButton, false);
+		if (!TestEqual(TEXT("Each hand-attached gun still fires an actual library projectile"), Recorder.Shots.Num(), Before + 1)) { return false; }
+		const FTransform Shot = Recorder.Shots[Before].SpawnTransform;
+		TestTrue(TEXT("Projectile aims at camera/crosshair target, not the animated barrel direction"),
+			FVector::DotProduct(Shot.GetRotation().GetForwardVector(), (Target - Shot.GetLocation()).GetSafeNormal()) > 0.98f);
+		Fixture.Controller->SetControlRotation(OriginalControlRotation);
+		Camera->GetCameraView(0, View);
+		for (int32 OtherSlot = 0; OtherSlot < 3; ++OtherSlot)
+		{
+			const AShooterWeapon* Other = Character->GetWeaponInSlot(OtherSlot);
+			if (!Other) { return false; }
+			TestTrue(TEXT("Switch/reactivation preserves owner-only FP and owner-hidden TP"),
+				Other->GetOwner() == Character && Other->GetFirstPersonMesh()->bOnlyOwnerSee
+				&& !Other->GetFirstPersonMesh()->bOwnerNoSee && Other->GetThirdPersonMesh()->bOwnerNoSee
+				&& Other->GetFirstPersonMesh()->FirstPersonPrimitiveType == EFirstPersonPrimitiveType::FirstPerson);
+			TestEqual(TEXT("Only selected hand gun is visible after reactivation"),
+				Other->GetFirstPersonMesh()->IsVisible() && !Other->GetFirstPersonMesh()->bHiddenInGame, OtherSlot == Slot);
+		}
+	}
+	TestTrue(TEXT("Hand attachments preserve Quantum animation and follower ownership"),
+		Body->GetAnimClass() == UQuantumLocomotionAnimInstance::StaticClass()
+		&& Follower->LeaderPoseComponent.Get() == Body && !Follower->GetAnimClass());
+	TestTrue(TEXT("Hand attachments do not alter user body or camera mount"),
+		Body->GetRelativeTransform().Equals(BodyRelative, 0.001f)
+		&& Camera->GetAttachParent() == Follower && Camera->GetAttachSocketName() == TEXT("head")
+		&& Camera->GetRelativeLocation().Equals(CameraRelativeLocation, 0.001f));
+	// A bad socket is an explicit error, never a camera/origin fallback; normal
+	// activation must not undo the failure's hidden visual on a later switch.
+	const FNameProperty* SocketProperty = FindFProperty<FNameProperty>(AShooterCharacter::StaticClass(), TEXT("FirstPersonWeaponSocket"));
+	if (!TestNotNull(TEXT("Inherited socket setting remains available"), SocketProperty)) { return false; }
+	const FName OriginalSocket = SocketProperty->GetPropertyValue_InContainer(Character);
+	AShooterWeapon* Launcher = Character->GetEquippedWeapon();
+	SocketProperty->SetPropertyValue_InContainer(Character, FName(TEXT("MissingQuantumWeaponSocket")));
+	AddExpectedError(TEXT("first-person weapon socket MissingQuantumWeaponSocket"), EAutomationExpectedErrorFlags::Contains, 1);
+	Character->AttachWeaponMeshes(Launcher);
+	Character->SelectWeaponSlot(0);
+	Character->SelectWeaponSlot(2);
+	TestTrue(TEXT("Missing socket stays hidden through reactivation without a camera fallback"),
+		!Launcher->GetFirstPersonMesh()->IsVisible() && Launcher->GetFirstPersonMesh()->bHiddenInGame
+		&& Launcher->GetFirstPersonMesh()->GetAttachParent() == Follower);
+	SocketProperty->SetPropertyValue_InContainer(Character, OriginalSocket);
+	Character->AttachWeaponMeshes(Launcher);
+	Launcher->ActivateWeapon(TEXT("Player"));
 	return true;
 }
 
@@ -1104,6 +1283,11 @@ bool FFpsGrenadeProjectileTest::RunTest(const FString& Parameters)
 	Fixture.TickQuantumPose(1.0f / 120);
 	Fixture.Key(EKeys::Three, true);
 	Fixture.Key(EKeys::Three, false);
+	// The hand can rest low in the imported idle pose. Aim the ballistic test up
+	// without moving the hand/gun; retain the real library trajectory prediction.
+	Fixture.Controller->SetControlRotation(FRotator(30, 0, 0));
+	FMinimalViewInfo LaunchView;
+	Character->GetFirstPersonCameraComponent()->GetCameraView(0, LaunchView);
 	Fixture.Key(EKeys::LeftMouseButton, true);
 	Fixture.Key(EKeys::LeftMouseButton, false);
 	if (!TestEqual(TEXT("Launcher spawns a real library grenade"), Recorder.Shots.Num(), 1)) { return false; }
@@ -1195,6 +1379,20 @@ bool FFpsCloseWallProjectileTest::RunTest(const FString& Parameters)
 		const FVector Forward = Character->GetFirstPersonCameraComponent()->GetForwardVector();
 		if (!bProne) { StandingViewZ = ViewOrigin.Z; }
 		else { TestTrue(TEXT("Obstruction origin follows lowered prone camera"), StandingViewZ - ViewOrigin.Z > 40); }
+		if (!TestTrue(TEXT("Obstruction fixture remains attached to the animated hand, not camera"),
+			Rifle->GetFirstPersonMesh()->GetAttachParent() == Character->GetFirstPersonMesh()
+			&& Rifle->GetFirstPersonMesh()->GetAttachSocketName() == TEXT("Weapon"))) { return false; }
+		// Test-only socket-space extension puts the muzzle beyond a known wall
+		// regardless of the idle/prone hand pose. Never reattach to the camera.
+		FTransform& HandAdjustment = Character->WeaponSlotPresentation[1].FirstPersonHandTransform;
+		HandAdjustment = FTransform::Identity;
+		Character->AttachWeaponMeshes(Rifle);
+		const FName MuzzleSocket = MuzzleProperty->GetPropertyValue_InContainer(Rifle);
+		const FVector UnadjustedMuzzle = Rifle->GetFirstPersonMesh()->GetSocketLocation(MuzzleSocket);
+		const FVector DesiredMuzzle = ViewOrigin + Forward * (100.0f + FMath::Abs(OffsetProperty->GetPropertyValue_InContainer(Rifle)));
+		HandAdjustment.SetTranslation(Character->GetFirstPersonMesh()->GetSocketTransform(TEXT("Weapon"))
+			.InverseTransformVector(DesiredMuzzle - UnadjustedMuzzle));
+		Character->AttachWeaponMeshes(Rifle);
 		const FVector Muzzle = Rifle->GetFirstPersonMesh()->GetSocketLocation(MuzzleProperty->GetPropertyValue_InContainer(Rifle));
 		// A real wall 60cm from the view, intentionally behind the extended muzzle.
 		const float WallDistance = 60.0f;
@@ -1216,6 +1414,8 @@ bool FFpsCloseWallProjectileTest::RunTest(const FString& Parameters)
 		if (!Collision) { return false; }
 		const float Radius = Collision->GetScaledSphereRadius();
 		const FVector Spawn = Recorder.Shots[Before].SpawnTransform.GetLocation();
+		TestTrue(TEXT("Hand-parented weapon still uses the actual owner camera obstruction origin"),
+			Spawn.Equals(ViewOrigin, 0.1f));
 		TestTrue(TEXT("Whole projectile sphere spawns on camera side of blocker"),
 			FVector::DotProduct(Spawn - ViewOrigin, Forward) + Radius < FrontDepth + 0.1f);
 		TestTrue(TEXT("Close-wall projectile aims forward, not back from the far side"),
@@ -1236,6 +1436,154 @@ bool FFpsCloseWallProjectileTest::RunTest(const FString& Parameters)
 				HitDepth >= FrontDepth - Radius - 5.0f && HitDepth < FrontDepth + 0.1f);
 		}
 		Wall->GetOwner()->Destroy();
+	}
+	Character->WeaponSlotPresentation[1].FirstPersonHandTransform = FTransform::Identity;
+	Character->AttachWeaponMeshes(Rifle);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsOwnerCollisionThrustTest, "MyFps.Weapons.NoOwnerCollisionThrust",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsOwnerCollisionThrustTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	constexpr float DeltaSeconds = 1.0f / 120;
+	constexpr int32 Frames = 42;
+	const FNameProperty* MuzzleProperty = FindFProperty<FNameProperty>(AShooterWeapon::StaticClass(), TEXT("MuzzleSocketName"));
+	const FFloatProperty* OffsetProperty = FindFProperty<FFloatProperty>(AShooterWeapon::StaticClass(), TEXT("MuzzleOffset"));
+	if (!MuzzleProperty || !OffsetProperty) { return false; }
+
+	for (int32 Slot : {0, 1})
+	{
+		for (bool bMoving : {false, true})
+		{
+			TArray<FVector> BaselinePositions;
+			TArray<FVector> BaselineVelocities;
+			float BaselinePeakStepSpeed = 0;
+			for (bool bFiring : {false, true})
+			{
+				FMovementWorld Fixture;
+				if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+				AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
+				if (!TestNotNull(TEXT("Real armed player Blueprint"), Character)) { return false; }
+				Fixture.RebuildInputMappings();
+				Character->SelectWeaponSlot(Slot);
+				AShooterWeapon* Weapon = Character->GetEquippedWeapon();
+				if (!TestNotNull(TEXT("Real library pistol/rifle"), Weapon)) { return false; }
+				if (bMoving) { Fixture.Key(EKeys::W, true); }
+				Fixture.TickQuantumPose(DeltaSeconds);
+				FMinimalViewInfo View;
+				Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+
+				// Model a hand animation crossing the rear of the body. Keep the
+				// real Weapon socket attachment and library muzzle offset/variance.
+				// Place the *spawn*, not just the muzzle, inside the capsule.
+				const FVector Start = Character->GetActorLocation();
+				const FVector DesiredSpawn = Start - FVector(20, 0, 0);
+				const FVector Target = Character->GetWeaponTargetLocation();
+				const FVector DesiredMuzzle = DesiredSpawn - (Target - DesiredSpawn).GetSafeNormal()
+					* OffsetProperty->GetPropertyValue_InContainer(Weapon);
+				USkeletalMeshComponent* Gun = Weapon->GetFirstPersonMesh();
+				const FVector Muzzle = Gun->GetSocketLocation(MuzzleProperty->GetPropertyValue_InContainer(Weapon));
+				Character->WeaponSlotPresentation[Slot].FirstPersonHandTransform.SetTranslation(
+					Character->GetFirstPersonMesh()->GetSocketTransform(TEXT("Weapon"))
+					.InverseTransformVector(DesiredMuzzle - Muzzle));
+				Character->AttachWeaponMeshes(Weapon);
+				TestTrue(TEXT("Reproduction retains animated hand attachment"),
+					Gun->GetAttachParent() == Character->GetFirstPersonMesh()
+					&& Gun->GetAttachSocketName() == TEXT("Weapon"));
+
+				UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
+				const int32 InitialIgnoreCount = Capsule->GetMoveIgnoreActors().Num();
+				FShotRecorder Recorder(Fixture.World);
+				// Both runs process the same number of real input/CMC ticks.
+				Fixture.Key(EKeys::LeftMouseButton, bFiring);
+				AShooterProjectile* FirstProjectile = nullptr;
+				USphereComponent* FirstCollision = nullptr;
+				if (bFiring)
+				{
+					if (!TestEqual(TEXT("LMB fires one actual library bullet immediately"), Recorder.Shots.Num(), 1)) { return false; }
+					FirstProjectile = Recorder.Shots[0].Projectile.Get();
+					if (!TestNotNull(TEXT("Live fired bullet"), FirstProjectile)) { return false; }
+					FirstCollision = FirstProjectile->FindComponentByClass<USphereComponent>();
+					if (!TestNotNull(TEXT("Real bullet collision"), FirstCollision)) { return false; }
+					TestTrue(TEXT("Actual shot spawns at the hand muzzle, not a camera fallback"),
+						Recorder.Shots[0].SpawnTransform.GetLocation().Equals(DesiredSpawn, 0.1f));
+					TestTrue(TEXT("Fired sphere initially overlaps the pre-shot shooter capsule"),
+						FirstCollision->OverlapComponent(Start, Capsule->GetComponentQuat(), Capsule->GetCollisionShape()));
+					TestTrue(TEXT("Projectile movement ignores its shooter"), FirstCollision->GetMoveIgnoreActors().Contains(Character));
+					TestTrue(TEXT("Shooter movement reciprocally ignores its projectile"), Capsule->GetMoveIgnoreActors().Contains(FirstProjectile));
+				}
+
+				FVector Previous = Start;
+				float PeakStepSpeed = 0;
+				float MaxPositionDifference = 0;
+				float MaxVelocityDifference = 0;
+				for (int32 Frame = 0; Frame <= Frames; ++Frame)
+				{
+					if (Frame > 0) { Fixture.WeaponStep(DeltaSeconds); }
+					const FVector Position = Character->GetActorLocation() - Start;
+					const FVector Velocity = Character->GetCharacterMovement()->Velocity;
+					PeakStepSpeed = FMath::Max(PeakStepSpeed,
+						static_cast<float>((Character->GetActorLocation() - Previous).Size() / DeltaSeconds));
+					Previous = Character->GetActorLocation();
+					if (!bFiring)
+					{
+						BaselinePositions.Add(Position);
+						BaselineVelocities.Add(Velocity);
+					}
+					else
+					{
+						MaxPositionDifference = FMath::Max(MaxPositionDifference,
+							static_cast<float>((Position - BaselinePositions[Frame]).Size()));
+						MaxVelocityDifference = FMath::Max(MaxVelocityDifference,
+							static_cast<float>((Velocity - BaselineVelocities[Frame]).Size()));
+					}
+				}
+				if (!bFiring)
+				{
+					BaselinePeakStepSpeed = PeakStepSpeed;
+					TestEqual(TEXT("No-fire baseline spawns no bullets"), Recorder.Shots.Num(), 0);
+					continue;
+				}
+
+				AddInfo(FString::Printf(TEXT("Owner collision slot=%d moving=%d: max position error=%.3f cm, velocity error=%.3f cm/s, peak step speed=%.3f vs baseline %.3f cm/s"),
+					Slot, bMoving, MaxPositionDifference, MaxVelocityDifference, PeakStepSpeed, BaselinePeakStepSpeed));
+				TestTrue(TEXT("Firing cannot displace the capsule relative to identical no-fire input"), MaxPositionDifference < 0.5f);
+				TestTrue(TEXT("Firing cannot accelerate CMC relative to identical no-fire input"), MaxVelocityDifference < 1.0f);
+				TestTrue(TEXT("Rifle hold actually refires; pistol remains semi-auto"),
+					Slot == 1 ? Recorder.Shots.Num() >= 3 : Recorder.Shots.Num() == 1);
+				TestTrue(TEXT("Actual bullet travels beyond the shooter rather than being rejected or stopped"),
+					IsValid(FirstProjectile) && FirstCollision->GetCollisionEnabled() != ECollisionEnabled::NoCollision
+					&& FirstProjectile->GetActorLocation().X - Start.X > 200);
+				Fixture.Key(EKeys::LeftMouseButton, false);
+
+				if (Slot == 0 && !bMoving && IsValid(FirstProjectile))
+				{
+					// The shooter exception must not disable collision with other pawns.
+					const UProjectileMovementComponent* BulletMovement = FirstProjectile->FindComponentByClass<UProjectileMovementComponent>();
+					if (!TestNotNull(TEXT("Library bullet movement"), BulletMovement)) { return false; }
+					FActorSpawnParameters SpawnParams;
+					SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+					ACharacter* OtherPawn = Fixture.World->SpawnActor<ACharacter>(ACharacter::StaticClass(),
+						FirstProjectile->GetActorLocation() + BulletMovement->Velocity.GetSafeNormal() * 150,
+						FRotator::ZeroRotator, SpawnParams);
+					if (!TestNotNull(TEXT("Non-owner pawn collision target"), OtherPawn)) { return false; }
+					TestFalse(TEXT("Non-owner pawn is not in projectile movement ignore list"),
+						FirstCollision->GetMoveIgnoreActors().Contains(OtherPawn));
+					Fixture.WeaponStep(0.04f);
+					TestTrue(TEXT("Actual fired bullet still hits another pawn"),
+						!Recorder.Shots[0].Projectile.IsValid() || FirstCollision->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+				}
+				for (const FRecordedShot& Shot : Recorder.Shots)
+				{
+					if (AShooterProjectile* Projectile = Shot.Projectile.Get()) { Projectile->Destroy(); }
+				}
+				TestEqual(TEXT("Destroying fired bullets restores shooter movement ignore list (no infinite-ammo leak)"),
+					Capsule->GetMoveIgnoreActors().Num(), InitialIgnoreCount);
+			}
+		}
 	}
 	return true;
 }

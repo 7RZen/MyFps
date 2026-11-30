@@ -17,6 +17,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "MyFps.h"
+#include "MyFpsCharacter.h"
 
 AShooterWeapon::AShooterWeapon()
 {
@@ -326,11 +327,19 @@ bool AShooterWeapon::CalculateProjectileSpawnTransform(const FVector& TargetLoca
 
 	bool bClampedToView = false;
 	FVector ViewForward = FVector::ZeroVector;
-	// Only the camera-anchored player path needs this correction. Template hand
-	// attachments and AI retain their original muzzle/aim behavior.
-	const UCameraComponent* Camera = Cast<UCameraComponent>(FirstPersonMesh->GetAttachParent());
-	if (Camera && PawnOwner.IsValid() && Cast<APlayerController>(PawnOwner->GetController()))
+	// Resolve the actual player's view independently of weapon attachment.
+	// A hand-animated muzzle can cross walls, ceilings or the floor too.
+	// AI holders retain their original muzzle/aim behavior.
+	const AMyFpsCharacter* PlayerCharacter = PawnOwner.IsValid() && Cast<APlayerController>(PawnOwner->GetController())
+		? Cast<AMyFpsCharacter>(PawnOwner.Get()) : nullptr;
+	if (PlayerCharacter)
 	{
+		const UCameraComponent* Camera = PlayerCharacter->GetFirstPersonCameraComponent();
+		if (!IsValid(Camera))
+		{
+			UE_LOG(LogMyFps, Error, TEXT("%s: player has no camera for safe muzzle spawning."), *GetName());
+			return false;
+		}
 		const AShooterProjectile* Defaults = ProjectileClass ? ProjectileClass->GetDefaultObject<AShooterProjectile>() : nullptr;
 		const USphereComponent* Collision = Defaults ? Defaults->FindComponentByClass<USphereComponent>() : nullptr;
 		if (!Collision)
