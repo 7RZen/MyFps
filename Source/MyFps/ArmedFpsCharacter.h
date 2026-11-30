@@ -24,6 +24,10 @@ struct MYFPS_API FArmedWeaponPresentation
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Weapons")
 	FTransform ThirdPersonHandTransform = FTransform(FRotator(9, 84.276, 0), FVector(-6.951, 3.205, -1.493));
+
+	/** IK goal only: camera-space weapon pose (+Y barrel, +Z up). Never reattaches the gun. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Weapons|Aim")
+	FTransform AimWeaponCameraTransform = FTransform(FRotator(0, -90, 0), FVector(35, 8, -10));
 };
 
 /** Quantum-compatible player using the shooter library's inventory/projectiles. */
@@ -61,6 +65,19 @@ public:
 	UFUNCTION(BlueprintPure, Category="Weapons")
 	int32 GetOwnedWeaponCount() const { return OwnedWeapons.Num(); }
 
+	UFUNCTION(BlueprintPure, Category="Weapons|Aim")
+	bool IsAiming() const;
+
+	/** Hold semantics; false always releases. Subject to the same input gates as firing. */
+	UFUNCTION(BlueprintCallable, Category="Weapons|Aim")
+	void SetAiming(bool bAiming);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapons|Aim", meta=(ClampMin="0.1", ClampMax="60"))
+	float AimTransitionSpeed = 12.0f;
+
+	/** Game-thread snapshot for the native animation proxy, in body component space. */
+	bool GetAimHandTarget(FTransform& OutHand, FVector& OutElbow) const;
+
 	virtual void AddWeaponClass(const TSubclassOf<AShooterWeapon>& WeaponClass) override;
 	virtual void AttachWeaponMeshes(AShooterWeapon* Weapon) override;
 	virtual void OnWeaponActivated(AShooterWeapon* Weapon) override;
@@ -84,8 +101,12 @@ private:
 	void RemoveWeaponContext();
 	void ClearWeaponBindings();
 	void ResetWeaponInput();
+	void ResetFireInput();
+	void ResetAimInput();
 	void FireStarted();
 	void FireReleased();
+	void AimStarted();
+	void AimReleased();
 	void SelectPistol();
 	void SelectRifle();
 	void SelectLauncher();
@@ -109,6 +130,9 @@ private:
 	TObjectPtr<UInputAction> WeaponFireAction;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> WeaponAimAction;
+
+	UPROPERTY(Transient)
 	TArray<TObjectPtr<UInputAction>> WeaponSelectionActions;
 
 	TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> WeaponInputSubsystem;
@@ -121,4 +145,8 @@ private:
 	bool bFireFromInput = false;
 	bool bRequireFireRelease = false;
 	bool bInitialMappingNotificationPending = false;
+	bool bAimRequested = false;
+	bool bAimFromInput = false;
+	bool bRequireAimRelease = false;
+	bool bSwitchingWeapon = false;
 };

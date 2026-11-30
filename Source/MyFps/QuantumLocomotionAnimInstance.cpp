@@ -2,11 +2,14 @@
 
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimSingleNodeInstanceProxy.h"
+#include "ArmedFpsCharacter.h"
+#include "BonePose.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "MyFps.h"
 #include "MyFpsCharacter.h"
+#include "TwoBoneIK.h"
 #include "UObject/ConstructorHelpers.h"
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(QuantumLocomotionAnimInstance)
@@ -15,6 +18,16 @@ namespace
 {
 	struct FQuantumLocomotionProxy final : FAnimSingleNodeInstanceProxy
 	{
+		// Plain game-thread snapshots. Evaluate never dereferences the pawn, camera, gun or assets.
+		FTransform AimHand = FTransform::Identity;
+		FVector AimElbow = FVector::ZeroVector;
+		int32 UpperArmIndex = INDEX_NONE;
+		int32 LowerArmIndex = INDEX_NONE;
+		int32 HandIndex = INDEX_NONE;
+		float AimAlpha = 0.0f;
+		bool bAimTargetValid = false;
+		bool bLoggedCompactChainError = false;
+
 		explicit FQuantumLocomotionProxy(UAnimInstance* Instance)
 			: FAnimSingleNodeInstanceProxy(Instance)
 		{
@@ -28,6 +41,42 @@ namespace
 				// Also lock clips imported without bEnableRootMotion; never modify shared assets.
 				const FCompactPoseBoneIndex RootIndex(0);
 				Output.Pose[RootIndex] = Output.Pose.GetBoneContainer().GetRefPoseTransform(RootIndex);
+			}
+			if (bEvaluated && bAimTargetValid && AimAlpha > ZERO_ANIMWEIGHT_THRESH)
+			{
+				const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+				const FCompactPoseBoneIndex Upper = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(UpperArmIndex));
+				const FCompactPoseBoneIndex Lower = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(LowerArmIndex));
+				const FCompactPoseBoneIndex Hand = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(HandIndex));
+				if (Upper == INDEX_NONE || Lower == INDEX_NONE || Hand == INDEX_NONE
+					|| Bones.GetParentBoneIndex(Lower) != Upper || Bones.GetParentBoneIndex(Hand) != Lower)
+				{
+					if (!bLoggedCompactChainError)
+					{
+						UE_LOG(LogMyFps, Warning, TEXT("Quantum aiming: required right arm chain absent in evaluated LOD; keeping locomotion pose."));
+						bLoggedCompactChainError = true;
+					}
+					return bEvaluated;
+				}
+
+				FCSPose<FCompactPose> Pose;
+				Pose.InitPose(Output.Pose);
+				FTransform UpperTransform = Pose.GetComponentSpaceTransform(Upper);
+				FTransform LowerTransform = Pose.GetComponentSpaceTransform(Lower);
+				FTransform HandTransform = Pose.GetComponentSpaceTransform(Hand);
+				// Clamp reach without stretching the anatomy or moving the shoulder/root.
+				const FVector Shoulder = UpperTransform.GetLocation();
+				const double Reach = FVector::Distance(Shoulder, LowerTransform.GetLocation())
+					+ FVector::Distance(LowerTransform.GetLocation(), HandTransform.GetLocation());
+				const FVector Effector = Shoulder + (AimHand.GetLocation() - Shoulder).GetClampedToMaxSize(Reach * 0.98);
+				AnimationCore::SolveTwoBoneIK(UpperTransform, LowerTransform, HandTransform,
+					AimElbow, Effector, false, 1.0, 1.0);
+				HandTransform.SetRotation(AimHand.GetRotation());
+				const FBoneTransform ArmTransforms[] = {
+					FBoneTransform(Upper, UpperTransform), FBoneTransform(Lower, LowerTransform), FBoneTransform(Hand, HandTransform)
+				};
+				Pose.LocalBlendCSBoneTransforms(MakeArrayView(ArmTransforms), AimAlpha);
+				FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
 			}
 			return bEvaluated;
 		}
@@ -97,6 +146,8 @@ void UQuantumLocomotionAnimInstance::NativeInitializeAnimation()
 	bWasFalling = false;
 	bRunning = false;
 	LandingTimeRemaining = 0.0f;
+	GetProxyOnGameThread<FQuantumLocomotionProxy>().AimAlpha = 0.0f;
+	GetProxyOnGameThread<FQuantumLocomotionProxy>().bAimTargetValid = false;
 	bClipsValid = ValidateClips();
 	if (bClipsValid)
 	{
@@ -131,6 +182,7 @@ void UQuantumLocomotionAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	check(IsInGameThread());
 	Super::NativeUpdateAnimation(DeltaSeconds);
+	UpdateAim(DeltaSeconds);
 	if (!bClipsValid)
 	{
 		return;
@@ -195,4 +247,48 @@ void UQuantumLocomotionAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	{
 		SetPlaying(true);
 	}
+}
+
+void UQuantumLocomotionAnimInstance::UpdateAim(float DeltaSeconds)
+{
+	check(IsInGameThread());
+	FQuantumLocomotionProxy& Proxy = GetProxyOnGameThread<FQuantumLocomotionProxy>();
+	const AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(TryGetPawnOwner());
+	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
+	Proxy.bAimTargetValid = false;
+	if (!Character || !Mesh)
+	{
+		Proxy.AimAlpha = 0.0f; // CDOs and editor previews need no pawn.
+		return;
+	}
+
+	Proxy.UpperArmIndex = Mesh->GetBoneIndex(TEXT("upperarm_r"));
+	Proxy.LowerArmIndex = Mesh->GetBoneIndex(TEXT("lowerarm_r"));
+	Proxy.HandIndex = Mesh->GetBoneIndex(TEXT("hand_r"));
+	const bool bValidChain = Proxy.UpperArmIndex != INDEX_NONE && Proxy.LowerArmIndex != INDEX_NONE
+		&& Proxy.HandIndex != INDEX_NONE && Mesh->GetParentBone(TEXT("lowerarm_r")) == TEXT("upperarm_r")
+		&& Mesh->GetParentBone(TEXT("hand_r")) == TEXT("lowerarm_r");
+	if (!bValidChain)
+	{
+		if (!bLoggedAimError)
+		{
+			UE_LOG(LogMyFps, Error, TEXT("%s: Quantum aiming requires upperarm_r -> lowerarm_r -> hand_r; keeping locomotion pose."), *GetName());
+			bLoggedAimError = true;
+		}
+		Proxy.AimAlpha = 0.0f;
+		return;
+	}
+
+	Proxy.bAimTargetValid = Character->GetAimHandTarget(Proxy.AimHand, Proxy.AimElbow);
+	if (Character->IsAiming() && !Proxy.bAimTargetValid && !bLoggedAimTargetError)
+	{
+		UE_LOG(LogMyFps, Warning,
+			TEXT("%s: Quantum aim needs a valid equipped slot presentation and a finite weapon goal on a hand_r socket; keeping locomotion pose."),
+			*GetName());
+		bLoggedAimTargetError = true;
+	}
+	const float Target = Character->IsAiming() && Proxy.bAimTargetValid ? 1.0f : 0.0f;
+	const float Blend = 1.0f - FMath::Exp(-FMath::Max(0.1f, Character->AimTransitionSpeed) * FMath::Max(0.0f, DeltaSeconds));
+	Proxy.AimAlpha = FMath::Lerp(Proxy.AimAlpha, Target, Blend);
+	if (FMath::Abs(Proxy.AimAlpha - Target) < 0.0001f) { Proxy.AimAlpha = Target; }
 }

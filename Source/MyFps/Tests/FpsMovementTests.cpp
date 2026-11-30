@@ -1158,6 +1158,255 @@ bool FFpsAnimatedHandWeaponTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsHoldAimPoseTest, "MyFps.Weapons.HoldAimEvaluatedPose",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsHoldAimPoseTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
+	if (!TestNotNull(TEXT("Saved armed Quantum BP"), Character)) { return false; }
+	USkeletalMeshComponent* Body = Character->GetMesh();
+	USkeletalMeshComponent* Follower = Character->GetFirstPersonMesh();
+	UCameraComponent* Camera = Character->GetFirstPersonCameraComponent();
+	UQuantumLocomotionAnimInstance* Anim = Cast<UQuantumLocomotionAnimInstance>(Body->GetAnimInstance());
+	if (!TestNotNull(TEXT("Real Quantum pose evaluator"), Anim)) { return false; }
+	UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+	Fixture.RebuildInputMappings();
+	Fixture.Controller->SetControlRotation(FRotator::ZeroRotator);
+	FMinimalViewInfo View;
+	Camera->GetCameraView(0, View);
+	Fixture.QuantumStep(0.1f);
+	const FVector CapsuleLocation = Character->GetActorLocation();
+	const FTransform BodyRelative = Body->GetRelativeTransform();
+	const FVector CameraRelative = Camera->GetRelativeLocation();
+	Anim->SetPosition(0, false);
+	Fixture.TickQuantumPose(0);
+	const FTransform BaseHand = Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component);
+	const TArray<FTransform> BaseBones = Body->GetBoneSpaceTransforms();
+	const FVector BaseGun = Character->GetEquippedWeapon()->GetFirstPersonMesh()->GetComponentLocation();
+	Fixture.Key(EKeys::RightMouseButton, true);
+	TestTrue(TEXT("Real RMB Started requests hold aim"), Character->IsAiming());
+	Fixture.TickQuantumPose(1.0f / 120);
+	const FVector FirstGun = Character->GetEquippedWeapon()->GetFirstPersonMesh()->GetComponentLocation();
+	Fixture.QuantumStep(0.75f);
+	Anim->SetPosition(0, false);
+	Fixture.TickQuantumPose(0);
+	const FVector RaisedGun = Character->GetEquippedWeapon()->GetFirstPersonMesh()->GetComponentLocation();
+	AddInfo(FString::Printf(TEXT("Aim pose: base gun %s, first %s, raised %s; hand rise %.2f cm"),
+		*BaseGun.ToString(), *FirstGun.ToString(), *RaisedGun.ToString(),
+		Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation().Z - BaseHand.GetLocation().Z));
+	TestTrue(TEXT("Actual hand rises meaningfully, not just weapon-relative trickery"),
+		Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation().Z > BaseHand.GetLocation().Z + 25);
+	TestTrue(TEXT("Actual gun rises toward the view"), RaisedGun.Z > BaseGun.Z + 25);
+	TestTrue(TEXT("First evaluated step moves smoothly, not instantly to the final target"),
+		FVector::Dist(BaseGun, FirstGun) > 0.1 && FVector::Dist(BaseGun, FirstGun) < FVector::Dist(BaseGun, RaisedGun) * 0.5);
+	const TArray<FTransform>& AimBones = Body->GetBoneSpaceTransforms();
+	bool bOnlyArmChanged = AimBones.Num() == BaseBones.Num();
+	for (int32 Index = 0; Index < BaseBones.Num() && bOnlyArmChanged; ++Index)
+	{
+		const FName Bone = Body->GetBoneName(Index);
+		if (Bone != TEXT("upperarm_r") && Bone != TEXT("lowerarm_r") && Bone != TEXT("hand_r"))
+		{
+			bOnlyArmChanged &= BaseBones[Index].Equals(AimBones[Index], 0.001f);
+		}
+	}
+	TestTrue(TEXT("At identical animation phase only the three arm bones change (no head/root/pelvis/leg changes)"), bOnlyArmChanged);
+	TestTrue(TEXT("Standing hold adds no capsule motion or velocity"),
+		Character->GetActorLocation().Equals(CapsuleLocation, 0.01f) && Movement->Velocity.IsNearlyZero(0.01f));
+
+	FShotRecorder Recorder(Fixture.World);
+	const FKey Keys[] = { EKeys::One, EKeys::Two, EKeys::Three };
+	auto CheckAim = [this, Character, Follower, Camera, &Fixture]()
+	{
+		AShooterWeapon* Weapon = Character->GetEquippedWeapon();
+		USkeletalMeshComponent* Gun = Weapon->GetFirstPersonMesh();
+		const FArmedWeaponPresentation& Presentation = Character->WeaponSlotPresentation[Character->GetCurrentWeaponSlot()];
+		const FTransform ViewTransform(Fixture.Controller->GetControlRotation(), Camera->GetComponentLocation());
+		const FVector CameraGun = Gun->GetComponentTransform().GetRelativeTransform(ViewTransform).GetLocation();
+		const double Alignment = FVector::DotProduct(Gun->GetComponentQuat().GetAxisY(), ViewTransform.GetRotation().GetForwardVector());
+		AddInfo(FString::Printf(TEXT("Slot %d pitch %.0f: gun in view %s, barrel alignment %.4f"),
+			Character->GetCurrentWeaponSlot(), Fixture.Controller->GetControlRotation().Pitch, *CameraGun.ToString(), Alignment));
+		TestTrue(TEXT("Held arm puts gun forward, right and just below view"),
+			CameraGun.X > 15 && CameraGun.X < 55 && CameraGun.Y > -2 && CameraGun.Y < 20 && CameraGun.Z > -20 && CameraGun.Z < 2);
+		TestTrue(TEXT("Actual +Y barrel aligns with view including control pitch"), Alignment > 0.97);
+		TestTrue(TEXT("Grip remains on evaluated follower Weapon socket with unchanged fine adjustment"),
+			Gun->GetAttachParent() == Follower && Gun->GetAttachSocketName() == TEXT("Weapon")
+			&& Gun->GetRelativeTransform().Equals(Presentation.FirstPersonHandTransform, 0.001f)
+			&& Gun->GetComponentTransform().Equals(
+				Presentation.FirstPersonHandTransform * Follower->GetSocketTransform(TEXT("Weapon")), 0.02f));
+	};
+	for (int32 Slot = 0; Slot < 3; ++Slot)
+	{
+		Fixture.Key(Keys[Slot], true);
+		Fixture.Key(Keys[Slot], false);
+		TestEqual(TEXT("Number key selects requested gun while holding RMB"), Character->GetCurrentWeaponSlot(), Slot);
+		TestTrue(TEXT("Switch preserves aim without another RMB press"), Character->IsAiming());
+		// Nonidentity grip must also invert correctly; this is not a hardcoded hand rotation.
+		FArmedWeaponPresentation& Presentation = Character->WeaponSlotPresentation[Slot];
+		Presentation.FirstPersonHandTransform = FTransform(FRotator(2, 3, 1), FVector(1, -2, 0.5f));
+		Character->AttachWeaponMeshes(Character->GetEquippedWeapon());
+		for (float Pitch : {0.0f, 35.0f, -35.0f})
+		{
+			Fixture.Controller->SetControlRotation(FRotator(Pitch, 0, 0));
+			Camera->GetCameraView(0, View);
+			Fixture.QuantumStep(0.12f);
+			CheckAim();
+		}
+		const FVector Target = Character->GetWeaponTargetLocation();
+		const int32 BeforeShot = Recorder.Shots.Num();
+		const FVector BeforeShotLocation = Character->GetActorLocation();
+		Fixture.Key(EKeys::LeftMouseButton, true);
+		Fixture.Key(EKeys::LeftMouseButton, false);
+		if (!TestEqual(TEXT("Aimed library weapon fires one real projectile on press"), Recorder.Shots.Num(), BeforeShot + 1)) { return false; }
+		const FTransform Shot = Recorder.Shots.Last().SpawnTransform;
+		TestTrue(TEXT("Aimed projectile retains camera-target firing path"),
+			FVector::DotProduct(Shot.GetRotation().GetForwardVector(), (Target - Shot.GetLocation()).GetSafeNormal()) > 0.98);
+		Fixture.WeaponStep(0.04f); // Exercise real projectile/owner collision, not just its spawn callback.
+		TestTrue(TEXT("Actually simulated aimed shot adds no capsule displacement or velocity"),
+			Character->GetActorLocation().Equals(BeforeShotLocation, 0.02f) && Movement->Velocity.IsNearlyZero(0.02f));
+		// The remaining isolated animation steps do not advance projectile movement.
+		// Remove this observed shot so it cannot obstruct the next weapon's spawn sweep.
+		if (AShooterProjectile* Projectile = Recorder.Shots.Last().Projectile.Get()) { Projectile->Destroy(); }
+		Presentation.FirstPersonHandTransform = FTransform::Identity;
+		Character->AttachWeaponMeshes(Character->GetEquippedWeapon());
+	}
+	Fixture.Controller->SetControlRotation(FRotator::ZeroRotator);
+	Camera->GetCameraView(0, View);
+	Character->SetWalking(true);
+	Fixture.QuantumStep(0.8f, true);
+	TestTrue(TEXT("Aiming does not replace walk animation"), Anim->GetAnimationAsset() == Anim->WalkAnimation);
+	const FTransform Foot = Body->GetSocketTransform(TEXT("foot_l"), RTS_Component);
+	const float WalkTime = Anim->GetCurrentTime();
+	Fixture.QuantumStep(0.1f, true);
+	TestTrue(TEXT("Underlying locomotion time and evaluated foot keep moving"),
+		Anim->GetCurrentTime() != WalkTime && !Foot.Equals(Body->GetSocketTransform(TEXT("foot_l"), RTS_Component), 0.01f));
+	CheckAim();
+	Fixture.QuantumStep(0.4f);
+	Character->SetCrouchHeld(true);
+	Fixture.QuantumStep(0.2f);
+	CheckAim();
+	Character->ToggleProne();
+	Fixture.QuantumStep(0.2f);
+	CheckAim();
+	Character->ToggleProne();
+	Character->SetCrouchHeld(false);
+	Fixture.QuantumStep(0.2f);
+	Fixture.Jump(true);
+	Fixture.QuantumStep(0.1f);
+	TestTrue(TEXT("Aim allows native jump and jump locomotion"), Movement->IsFalling() && Anim->GetAnimationAsset() == Anim->JumpAnimation);
+	CheckAim();
+	Fixture.Jump(false);
+	Fixture.QuantumStep(1.5f);
+	Fixture.Key(EKeys::RightMouseButton, false);
+	TestFalse(TEXT("Real RMB Completed releases aim"), Character->IsAiming());
+	Fixture.TickQuantumPose(1.0f / 120);
+	TestTrue(TEXT("First release evaluation does not snap back to hip pose"),
+		FVector::Dist(Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation(), BaseHand.GetLocation()) > 20);
+	Fixture.QuantumStep(0.9f);
+	Anim->SetPosition(0, false);
+	Fixture.TickQuantumPose(0);
+	TestTrue(TEXT("Released hand converges to original animation pose at identical phase"),
+		Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).Equals(BaseHand, 0.03f));
+	TestTrue(TEXT("Camera/head mounting and body offsets are untouched"),
+		Body->GetRelativeTransform().Equals(BodyRelative, 0.001f)
+		&& Camera->GetRelativeLocation().Equals(CameraRelative, 0.001f)
+		&& Camera->GetAttachParent() == Follower && Camera->GetAttachSocketName() == TEXT("head"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsHoldAimLifecycleTest, "MyFps.Weapons.HoldAimInputLifecycle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsHoldAimLifecycleTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
+	if (!TestNotNull(TEXT("Saved armed Quantum player"), Character)) { return false; }
+	UQuantumLocomotionAnimInstance* Anim = Cast<UQuantumLocomotionAnimInstance>(Character->GetMesh()->GetAnimInstance());
+	if (!TestNotNull(TEXT("Quantum evaluator"), Anim)) { return false; }
+	Fixture.RebuildInputMappings();
+	UInputMappingContext* Context = GetWeaponContext(Character);
+	UEnhancedInputLocalPlayerSubsystem* Subsystem = Fixture.LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+	UEnhancedPlayerInput* PlayerInput = Cast<UEnhancedPlayerInput>(Fixture.Controller->PlayerInput);
+	if (!Context || !Subsystem || !PlayerInput) { return false; }
+	Fixture.TickQuantumPose(0);
+	Anim->SetPosition(0, false);
+	Fixture.TickQuantumPose(0);
+	const FTransform BaseHand = Character->GetFirstPersonMesh()->GetSocketTransform(TEXT("hand_r"), RTS_Component);
+	auto Start = [&]()
+	{
+		Fixture.Key(EKeys::RightMouseButton, false);
+		Fixture.Key(EKeys::RightMouseButton, true);
+		Fixture.QuantumStep(0.7f);
+		TestTrue(TEXT("Fresh physical RMB press aims"), Character->IsAiming());
+		TestTrue(TEXT("Fresh press really raises evaluated hand"),
+			Character->GetFirstPersonMesh()->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation().Z > BaseHand.GetLocation().Z + 25);
+	};
+	auto Released = [&]()
+	{
+		Fixture.InputStep(1.0f / 120);
+		TestFalse(TEXT("Lifecycle cancellation clears requested aim"), Character->IsAiming());
+		Fixture.QuantumStep(0.9f);
+		Anim->SetPosition(0, false);
+		Fixture.TickQuantumPose(0);
+		TestTrue(TEXT("Lifecycle cancellation blends actual arm back to animation"),
+			Character->GetFirstPersonMesh()->GetSocketTransform(TEXT("hand_r"), RTS_Component).Equals(BaseHand, 0.03f));
+	};
+	Start();
+	TestTrue(TEXT("Aim has explicit Canceled binding"), SendCanceledEvent(Character, Context, EKeys::RightMouseButton));
+	Released();
+	Start();
+	PlayerInput->FlushPressedKeys();
+	Released();
+	Start();
+	FCoreDelegates::ApplicationWillDeactivateDelegate.Broadcast();
+	Released();
+	Start();
+	FCoreDelegates::ApplicationWillEnterBackgroundDelegate.Broadcast();
+	Released();
+	Start();
+	Character->DisableInput(Fixture.Controller);
+	Released();
+	Character->EnableInput(Fixture.Controller);
+	Start();
+	Fixture.Controller->SetIgnoreMoveInput(true);
+	Released();
+	Fixture.Controller->ResetIgnoreMoveInput();
+	Start();
+	Fixture.RebuildInputMappings();
+	Released();
+	Start();
+	FModifyContextOptions Options;
+	Options.bForceImmediately = true;
+	Subsystem->RemoveMappingContext(Context, Options);
+	Released();
+	Fixture.Key(EKeys::RightMouseButton, false);
+	const int32 BindingCount = CastChecked<UEnhancedInputComponent>(Character->InputComponent)->GetActionEventBindings().Num();
+	Character->PawnClientRestart();
+	Fixture.RebuildInputMappings();
+	Character->PawnClientRestart();
+	Fixture.RebuildInputMappings();
+	TestEqual(TEXT("Aim restart does not duplicate bindings"),
+		CastChecked<UEnhancedInputComponent>(Character->InputComponent)->GetActionEventBindings().Num(), BindingCount);
+	Start();
+	Fixture.Controller->UnPossess();
+	Released();
+	Fixture.Controller->Possess(Character);
+	Character->PawnClientRestart();
+	Fixture.RebuildInputMappings();
+	Start();
+	Character->TakeDamage(100000.0f, FDamageEvent(), nullptr, nullptr);
+	TestTrue(TEXT("Death still uses inherited path"), Character->IsDead());
+	TestFalse(TEXT("Death clears aim request"), Character->IsAiming());
+	Released();
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsWeaponInputLifecycleTest, "MyFps.Weapons.InputLifecycleAndCleanup",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -1174,7 +1423,7 @@ bool FFpsWeaponInputLifecycleTest::RunTest(const FString& Parameters)
 	UEnhancedInputLocalPlayerSubsystem* Subsystem = Fixture.LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
 	UEnhancedPlayerInput* PlayerInput = Cast<UEnhancedPlayerInput>(Fixture.Controller->PlayerInput);
 	if (!TestNotNull(TEXT("Runtime weapon context"), Context) || !PlayerInput || !Subsystem) { return false; }
-	TestEqual(TEXT("Only fire and three selection mappings added"), Context->GetMappings().Num(), 4);
+	TestEqual(TEXT("Only fire, hold aim and three selection mappings added"), Context->GetMappings().Num(), 5);
 	Character->SelectWeaponSlot(1);
 	AShooterWeapon* Rifle = Character->GetEquippedWeapon();
 	if (!TestNotNull(TEXT("Rifle available"), Rifle)) { return false; }
