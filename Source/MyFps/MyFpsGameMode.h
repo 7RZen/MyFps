@@ -17,6 +17,3 @@ class AMyFpsGameMode : public AGameModeBase
 public:
 	AMyFpsGameMode();
 };
-
-
-

@@ -13,9 +13,8 @@ UCLASS(abstract)
 class MYFPS_API UShooterBulletCounterUI : public UUserWidget
 {
 	GENERATED_BODY()
-	
-public:
 
+public:
 	/** Allows Blueprint to update sub-widgets with the new bullet count */
 	UFUNCTION(BlueprintImplementableEvent, Category="Shooter", meta=(DisplayName = "UpdateBulletCounter"))
 	void BP_UpdateBulletCounter(int32 MagazineSize, int32 BulletCount);

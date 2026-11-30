@@ -18,7 +18,7 @@ UCLASS()
 class MYFPS_API AShooterNPCSpawner : public AActor
 {
 	GENERATED_BODY()
-	
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	UCapsuleComponent* SpawnCapsule;
 
@@ -26,7 +26,6 @@ class MYFPS_API AShooterNPCSpawner : public AActor
 	UArrowComponent* SpawnDirection;
 
 protected:
-
 	/** Type of NPC to spawn */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC Spawner")
 	TSubclassOf<AShooterNPC> NPCClass;
@@ -46,12 +45,9 @@ protected:
 	/** Timer to spawn NPCs after a delay */
 	FTimerHandle SpawnTimer;
 
-public:	
-	
+public:
 	/** Constructor */
 	AShooterNPCSpawner();
-
-public:
 
 	/** Initialization */
 	virtual void BeginPlay() override;
@@ -60,12 +56,10 @@ public:
 	virtual void EndPlay(EEndPlayReason::Type EndPlayReason) override;
 
 protected:
-
 	/** Spawn an NPC and subscribe to its death event */
 	void SpawnNPC();
 
 	/** Called when the spawned NPC has died */
 	UFUNCTION()
 	void OnNPCDied();
-
 };

@@ -23,7 +23,7 @@ AShooterProjectile::AShooterProjectile()
 	CollisionComponent->SetSphereRadius(16.0f);
 	CollisionComponent->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	CollisionComponent->SetCollisionResponseToAllChannels(ECR_Block);
-	CollisionComponent->CanCharacterStepUpOn = ECanBeCharacterBase::ECB_No;
+	CollisionComponent->CanCharacterStepUpOn = ECB_No;
 
 	// create the projectile movement component. No need to attach it because it's not a Scene Component
 	ProjectileMovement = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("Projectile Movement"));
@@ -74,7 +74,9 @@ void AShooterProjectile::EndPlay(EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-void AShooterProjectile::NotifyHit(class UPrimitiveComponent* MyComp, AActor* Other, class UPrimitiveComponent* OtherComp, bool bSelfMoved, FVector HitLocation, FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit)
+void AShooterProjectile::NotifyHit(class UPrimitiveComponent* MyComp, AActor* Other,
+                                   class UPrimitiveComponent* OtherComp, bool bSelfMoved, FVector HitLocation,
+                                   FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit)
 {
 	// ignore if we've already hit something else
 	if (bHit)
@@ -92,15 +94,13 @@ void AShooterProjectile::NotifyHit(class UPrimitiveComponent* MyComp, AActor* Ot
 
 	if (bExplodeOnHit)
 	{
-		
 		// apply explosion damage centered on the projectile
 		ExplosionCheck(GetActorLocation());
-
-	} else {
-
+	}
+	else
+	{
 		// single hit projectile. Process the collided actor
 		ProcessHit(Other, OtherComp, Hit.ImpactPoint, -Hit.ImpactNormal);
-
 	}
 
 	// pass control to BP for any extra effects
@@ -109,10 +109,11 @@ void AShooterProjectile::NotifyHit(class UPrimitiveComponent* MyComp, AActor* Ot
 	// check if we should schedule deferred destruction of the projectile
 	if (DeferredDestructionTime > 0.0f)
 	{
-		GetWorld()->GetTimerManager().SetTimer(DestructionTimer, this, &AShooterProjectile::OnDeferredDestruction, DeferredDestructionTime, false);
-
-	} else {
-
+		GetWorld()->GetTimerManager().SetTimer(DestructionTimer, this, &AShooterProjectile::OnDeferredDestruction,
+		                                       DeferredDestructionTime, false);
+	}
+	else
+	{
 		// destroy the projectile right away
 		Destroy();
 	}
@@ -138,7 +139,8 @@ void AShooterProjectile::ExplosionCheck(const FVector& ExplosionCenter)
 		QueryParams.AddIgnoredActor(GetInstigator());
 	}
 
-	GetWorld()->OverlapMultiByObjectType(Overlaps, ExplosionCenter, FQuat::Identity, ObjectParams, OverlapShape, QueryParams);
+	GetWorld()->OverlapMultiByObjectType(Overlaps, ExplosionCenter, FQuat::Identity, ObjectParams, OverlapShape,
+	                                     QueryParams);
 
 	TArray<AActor*> DamagedActors;
 
@@ -159,13 +161,14 @@ void AShooterProjectile::ExplosionCheck(const FVector& ExplosionCenter)
 			const FVector& ExplosionDir = CurrentOverlap.GetActor()->GetActorLocation() - GetActorLocation();
 
 			// push and/or damage the overlapped actor
-			ProcessHit(CurrentOverlap.GetActor(), CurrentOverlap.GetComponent(), GetActorLocation(), ExplosionDir.GetSafeNormal());
+			ProcessHit(CurrentOverlap.GetActor(), CurrentOverlap.GetComponent(), GetActorLocation(),
+			           ExplosionDir.GetSafeNormal());
 		}
-			
 	}
 }
 
-void AShooterProjectile::ProcessHit(AActor* HitActor, UPrimitiveComponent* HitComp, const FVector& HitLocation, const FVector& HitDirection)
+void AShooterProjectile::ProcessHit(AActor* HitActor, UPrimitiveComponent* HitComp, const FVector& HitLocation,
+                                    const FVector& HitDirection)
 {
 	// have we hit a character?
 	if (ACharacter* HitCharacter = Cast<ACharacter>(HitActor))
@@ -177,7 +180,8 @@ void AShooterProjectile::ProcessHit(AActor* HitActor, UPrimitiveComponent* HitCo
 			// A fired grenade may outlive its shooter (death/respawn/level teardown).
 			APawn* InstigatorPawn = GetInstigator();
 			UGameplayStatics::ApplyDamage(HitCharacter, HitDamage,
-				IsValid(InstigatorPawn) ? InstigatorPawn->GetController() : nullptr, this, HitDamageType);
+			                              IsValid(InstigatorPawn) ? InstigatorPawn->GetController() : nullptr, this,
+			                              HitDamageType);
 		}
 	}
 

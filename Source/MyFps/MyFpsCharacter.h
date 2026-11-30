@@ -44,7 +44,6 @@ class AMyFpsCharacter : public ACharacter
 	TObjectPtr<UCameraComponent> FirstPersonCameraComponent;
 
 protected:
-
 	/** Jump Input Action */
 	UPROPERTY(EditAnywhere, Category ="Input")
 	TObjectPtr<UInputAction> JumpAction;
@@ -60,7 +59,7 @@ protected:
 	/** Mouse Look Input Action */
 	UPROPERTY(EditAnywhere, Category ="Input")
 	TObjectPtr<UInputAction> MouseLookAction;
-	
+
 public:
 	AMyFpsCharacter();
 
@@ -154,7 +153,6 @@ public:
 	virtual void OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode = 0) override;
 
 protected:
-
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
@@ -179,8 +177,6 @@ protected:
 	/** Handles jump end inputs from either controls or UI interfaces */
 	UFUNCTION(BlueprintCallable, Category="Input")
 	virtual void DoJumpEnd();
-
-protected:
 
 	/** Set up input action bindings */
 	virtual void SetupPlayerInputComponent(UInputComponent* InputComponent) override;
@@ -210,7 +206,7 @@ private:
 
 	UFUNCTION()
 	void CapsuleHit(UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent,
-		FVector NormalImpulse, const FHitResult& Hit);
+	                FVector NormalImpulse, const FHitResult& Hit);
 
 	UFUNCTION()
 	void ControlMappingsRebuilt();
@@ -265,12 +261,9 @@ private:
 	bool bSavedUseSeparateBrakingFriction = false;
 
 public:
-
 	/** Returns the first person mesh **/
 	USkeletalMeshComponent* GetFirstPersonMesh() const { return FirstPersonMesh; }
 
 	/** Returns first person camera component **/
 	UCameraComponent* GetFirstPersonCameraComponent() const { return FirstPersonCameraComponent; }
-
 };
-

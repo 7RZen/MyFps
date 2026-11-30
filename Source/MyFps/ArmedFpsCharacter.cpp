@@ -45,7 +45,8 @@ void AArmedFpsCharacter::BeginPlay()
 		{
 			TEXT("/Game/Variant_Shooter/Blueprints/Pickups/Weapons/BP_ShooterWeapon_Pistol.BP_ShooterWeapon_Pistol_C"),
 			TEXT("/Game/Variant_Shooter/Blueprints/Pickups/Weapons/BP_ShooterWeapon_Rifle.BP_ShooterWeapon_Rifle_C"),
-			TEXT("/Game/Variant_Shooter/Blueprints/Pickups/Weapons/BP_ShooterWeapon_GrenadeLauncher.BP_ShooterWeapon_GrenadeLauncher_C")
+			TEXT(
+				"/Game/Variant_Shooter/Blueprints/Pickups/Weapons/BP_ShooterWeapon_GrenadeLauncher.BP_ShooterWeapon_GrenadeLauncher_C")
 		};
 		for (int32 Slot = 0; Slot < 3; ++Slot)
 		{
@@ -72,8 +73,10 @@ void AArmedFpsCharacter::BeginPlay()
 		}
 	}
 	OnCharacterMovementUpdated.AddUniqueDynamic(this, &AArmedFpsCharacter::ReconcileWeaponInput);
-	WeaponDeactivationHandle = FCoreDelegates::ApplicationWillDeactivateDelegate.AddUObject(this, &AArmedFpsCharacter::ResetWeaponInput);
-	WeaponBackgroundHandle = FCoreDelegates::ApplicationWillEnterBackgroundDelegate.AddUObject(this, &AArmedFpsCharacter::ResetWeaponInput);
+	WeaponDeactivationHandle = FCoreDelegates::ApplicationWillDeactivateDelegate.AddUObject(
+		this, &AArmedFpsCharacter::ResetWeaponInput);
+	WeaponBackgroundHandle = FCoreDelegates::ApplicationWillEnterBackgroundDelegate.AddUObject(
+		this, &AArmedFpsCharacter::ResetWeaponInput);
 }
 
 void AArmedFpsCharacter::EndPlay(EEndPlayReason::Type EndPlayReason)
@@ -118,19 +121,37 @@ int32 AArmedFpsCharacter::GetCurrentWeaponSlot() const
 bool AArmedFpsCharacter::SelectWeaponSlot(int32 Slot)
 {
 	AShooterWeapon* Weapon = GetWeaponInSlot(Slot);
-	if (!Weapon || IsDead())
+	if (!Weapon || IsDead() || (bWeaponHolstered && !CanUseWeaponInput()))
 	{
 		return false;
 	}
-	if (Weapon != CurrentWeapon)
+	if (Weapon != CurrentWeapon || bWeaponHolstered || !Weapon->IsWeaponActive())
 	{
-		ResetFireInput(); // Holding fire never transfers; held aim does.
+		// Ordinary switches transfer held aim, but drawing never transfers either button.
+		if (bWeaponHolstered) { ResetWeaponInput(); }
+		else { ResetFireInput(); }
 		TGuardValue<bool> SwitchingGuard(bSwitchingWeapon, true);
 		if (IsValid(CurrentWeapon)) { CurrentWeapon->DeactivateWeapon(); }
 		CurrentWeapon = Weapon;
 		Weapon->ActivateWeapon(PlayerTag);
 	}
 	return true;
+}
+
+void AArmedFpsCharacter::SetWeaponHolstered(bool bHolstered)
+{
+	if (!IsValid(CurrentWeapon) || (!bHolstered && !CanUseWeaponInput())) { return; }
+	if (bWeaponHolstered == bHolstered && CurrentWeapon->IsWeaponActive() != bHolstered) { return; }
+	// Sample physical buttons again at draw: they may have been pressed while hidden.
+	ResetWeaponInput();
+	bWeaponHolstered = bHolstered;
+	if (bHolstered) { CurrentWeapon->DeactivateWeapon(); }
+	else { CurrentWeapon->ActivateWeapon(PlayerTag); }
+}
+
+void AArmedFpsCharacter::ToggleWeaponHolstered()
+{
+	if (CanUseWeaponInput()) { SetWeaponHolstered(!bWeaponHolstered); }
 }
 
 void AArmedFpsCharacter::DoSwitchWeapon()
@@ -152,7 +173,8 @@ void AArmedFpsCharacter::AttachWeaponMeshes(AShooterWeapon* Weapon)
 	const int32 Slot = StartingWeaponClasses.IndexOfByPredicate(
 		[Weapon](const TSubclassOf<AShooterWeapon>& Class) { return Class && Weapon->GetClass() == Class.Get(); });
 	const FArmedWeaponPresentation Presentation = WeaponSlotPresentation.IsValidIndex(Slot)
-		? WeaponSlotPresentation[Slot] : FArmedWeaponPresentation();
+		                                              ? WeaponSlotPresentation[Slot]
+		                                              : FArmedWeaponPresentation();
 	if (IsValid(GetFirstPersonMesh()) && GetFirstPersonMesh()->DoesSocketExist(FirstPersonWeaponSocket)
 		&& Weapon->GetFirstPersonMesh()->AttachToComponent(GetFirstPersonMesh(), Rules, FirstPersonWeaponSocket))
 	{
@@ -162,7 +184,7 @@ void AArmedFpsCharacter::AttachWeaponMeshes(AShooterWeapon* Weapon)
 	else
 	{
 		UE_LOG(LogMyFps, Error, TEXT("%s: cannot attach %s to first-person weapon socket %s; hiding its FP visual."),
-			*GetName(), *Weapon->GetName(), *FirstPersonWeaponSocket.ToString());
+		       *GetName(), *Weapon->GetName(), *FirstPersonWeaponSocket.ToString());
 		Weapon->GetFirstPersonMesh()->SetVisibility(false, true);
 		Weapon->GetFirstPersonMesh()->SetHiddenInGame(true, true);
 	}
@@ -173,8 +195,9 @@ void AArmedFpsCharacter::AttachWeaponMeshes(AShooterWeapon* Weapon)
 	}
 	else
 	{
-		UE_LOG(LogMyFps, Error, TEXT("%s: cannot attach %s to third-person weapon socket/bone %s; hiding its TP visual."),
-			*GetName(), *Weapon->GetName(), *ThirdPersonWeaponSocket.ToString());
+		UE_LOG(LogMyFps, Error,
+		       TEXT("%s: cannot attach %s to third-person weapon socket/bone %s; hiding its TP visual."),
+		       *GetName(), *Weapon->GetName(), *ThirdPersonWeaponSocket.ToString());
 		Weapon->GetThirdPersonMesh()->SetVisibility(false, true);
 		Weapon->GetThirdPersonMesh()->SetHiddenInGame(true, true);
 	}
@@ -184,6 +207,20 @@ void AArmedFpsCharacter::OnWeaponActivated(AShooterWeapon* Weapon)
 {
 	if (IsValid(Weapon))
 	{
+		// An external activation of an owned weapon is also an explicit selection.
+		// Do not reactivate from either notification; that would recurse.
+		if (Weapon != CurrentWeapon && OwnedWeapons.Contains(Weapon))
+		{
+			ResetWeaponInput();
+			TGuardValue<bool> SwitchingGuard(bSwitchingWeapon, true);
+			if (IsValid(CurrentWeapon)) { CurrentWeapon->DeactivateWeapon(); }
+			CurrentWeapon = Weapon;
+		}
+		if (Weapon == CurrentWeapon)
+		{
+			if (bWeaponHolstered) { ResetWeaponInput(); }
+			bWeaponHolstered = false;
+		}
 		Weapon->SetInfiniteAmmo(bInfiniteStartingAmmo);
 		UpdateWeaponHUD(Weapon->GetBulletCount(), Weapon->GetMagazineSize());
 		// ActivateWeapon unhides both meshes. Never expose a failed attachment at
@@ -208,17 +245,23 @@ void AArmedFpsCharacter::OnWeaponActivated(AShooterWeapon* Weapon)
 
 void AArmedFpsCharacter::OnWeaponDeactivated(AShooterWeapon* Weapon)
 {
-	if (Weapon == CurrentWeapon && !bSwitchingWeapon) { ResetWeaponInput(); }
+	if (Weapon == CurrentWeapon && !bSwitchingWeapon)
+	{
+		bWeaponHolstered = true;
+		ResetWeaponInput();
+	}
 }
 
 bool AArmedFpsCharacter::IsAiming() const
 {
-	return bAimRequested && CanUseWeaponInput() && IsValid(CurrentWeapon);
+	return bAimRequested && CanUseWeaponInput() && !bWeaponHolstered
+		&& IsValid(CurrentWeapon) && CurrentWeapon->IsWeaponActive();
 }
 
 void AArmedFpsCharacter::SetAiming(bool bAiming)
 {
-	bAimRequested = bAiming && CanUseWeaponInput() && IsValid(CurrentWeapon) && !bRequireAimRelease;
+	bAimRequested = bAiming && CanUseWeaponInput() && !bWeaponHolstered
+		&& IsValid(CurrentWeapon) && CurrentWeapon->IsWeaponActive() && !bRequireAimRelease;
 	if (!bAimRequested) { bAimFromInput = false; }
 }
 
@@ -237,11 +280,14 @@ bool AArmedFpsCharacter::GetAimHandTarget(FTransform& OutHand, FVector& OutElbow
 	}
 
 	// Match the owner's view without moving the head/camera or querying UObjects on animation workers.
-	const FQuat ViewRotation = Camera->bUsePawnControlRotation ? GetViewRotation().Quaternion() : Camera->GetComponentQuat();
+	const FQuat ViewRotation = Camera->bUsePawnControlRotation
+		                           ? GetViewRotation().Quaternion()
+		                           : Camera->GetComponentQuat();
 	const FTransform View(ViewRotation, Camera->GetComponentLocation());
 	const FTransform WeaponWorld = WeaponSlotPresentation[Slot].AimWeaponCameraTransform * View;
-	const FTransform SocketToHand = FirstPersonWeaponSocket == TEXT("hand_r") ? FTransform::Identity
-		: Follower->GetSocketTransform(FirstPersonWeaponSocket, RTS_ParentBoneSpace);
+	const FTransform SocketToHand = FirstPersonWeaponSocket == TEXT("hand_r")
+		                                ? FTransform::Identity
+		                                : Follower->GetSocketTransform(FirstPersonWeaponSocket, RTS_ParentBoneSpace);
 	const FTransform WeaponToHand = Gun->GetRelativeTransform() * SocketToHand;
 	const FTransform HandWorld = WeaponToHand.Inverse() * WeaponWorld;
 	OutHand = HandWorld.GetRelativeTransform(GetMesh()->GetComponentTransform());
@@ -260,7 +306,8 @@ bool AArmedFpsCharacter::CanUseWeaponInput() const
 
 void AArmedFpsCharacter::DoStartFiring()
 {
-	if (!CanUseWeaponInput() || bFireHeld || bRequireFireRelease) { return; }
+	if (!CanUseWeaponInput() || bWeaponHolstered || !IsValid(CurrentWeapon)
+		|| !CurrentWeapon->IsWeaponActive() || bFireHeld || bRequireFireRelease) { return; }
 	bFireHeld = true;
 	Super::DoStartFiring();
 }
@@ -362,10 +409,14 @@ void AArmedFpsCharacter::CreateWeaponInput()
 	WeaponAimAction = NewObject<UInputAction>(this, TEXT("FPS_Aim"), RF_Transient);
 	WeaponAimAction->ValueType = EInputActionValueType::Boolean;
 	WeaponInputContext->MapKey(WeaponAimAction, EKeys::RightMouseButton);
-	const FKey Keys[] = { EKeys::One, EKeys::Two, EKeys::Three };
+	WeaponHolsterAction = NewObject<UInputAction>(this, TEXT("FPS_Holster"), RF_Transient);
+	WeaponHolsterAction->ValueType = EInputActionValueType::Boolean;
+	WeaponInputContext->MapKey(WeaponHolsterAction, EKeys::H);
+	const FKey Keys[] = {EKeys::One, EKeys::Two, EKeys::Three};
 	for (int32 Slot = 0; Slot < 3; ++Slot)
 	{
-		UInputAction* Action = NewObject<UInputAction>(this, *FString::Printf(TEXT("FPS_SelectWeapon%d"), Slot), RF_Transient);
+		UInputAction* Action = NewObject<UInputAction>(this, *FString::Printf(TEXT("FPS_SelectWeapon%d"), Slot),
+		                                               RF_Transient);
 		Action->ValueType = EInputActionValueType::Boolean;
 		WeaponSelectionActions.Add(Action);
 		WeaponInputContext->MapKey(Action, Keys[Slot]);
@@ -380,15 +431,29 @@ void AArmedFpsCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	{
 		CreateWeaponInput();
 		BoundWeaponInput = Input;
-		WeaponBindingHandles.Add(Input->BindAction(WeaponFireAction, ETriggerEvent::Started, this, &AArmedFpsCharacter::FireStarted).GetHandle());
-		WeaponBindingHandles.Add(Input->BindAction(WeaponFireAction, ETriggerEvent::Completed, this, &AArmedFpsCharacter::FireReleased).GetHandle());
-		WeaponBindingHandles.Add(Input->BindAction(WeaponFireAction, ETriggerEvent::Canceled, this, &AArmedFpsCharacter::FireReleased).GetHandle());
-		WeaponBindingHandles.Add(Input->BindAction(WeaponAimAction, ETriggerEvent::Started, this, &AArmedFpsCharacter::AimStarted).GetHandle());
-		WeaponBindingHandles.Add(Input->BindAction(WeaponAimAction, ETriggerEvent::Completed, this, &AArmedFpsCharacter::AimReleased).GetHandle());
-		WeaponBindingHandles.Add(Input->BindAction(WeaponAimAction, ETriggerEvent::Canceled, this, &AArmedFpsCharacter::AimReleased).GetHandle());
-		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[0], ETriggerEvent::Started, this, &AArmedFpsCharacter::SelectPistol).GetHandle());
-		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[1], ETriggerEvent::Started, this, &AArmedFpsCharacter::SelectRifle).GetHandle());
-		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[2], ETriggerEvent::Started, this, &AArmedFpsCharacter::SelectLauncher).GetHandle());
+		WeaponBindingHandles.Add(
+			Input->BindAction(WeaponFireAction, ETriggerEvent::Started, this, &AArmedFpsCharacter::FireStarted).
+			       GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponFireAction, ETriggerEvent::Completed, this,
+		                                           &AArmedFpsCharacter::FireReleased).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponFireAction, ETriggerEvent::Canceled, this,
+		                                           &AArmedFpsCharacter::FireReleased).GetHandle());
+		WeaponBindingHandles.Add(
+			Input->BindAction(WeaponAimAction, ETriggerEvent::Started, this, &AArmedFpsCharacter::AimStarted).
+			       GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponAimAction, ETriggerEvent::Completed, this,
+		                                           &AArmedFpsCharacter::AimReleased).GetHandle());
+		WeaponBindingHandles.Add(
+			Input->BindAction(WeaponAimAction, ETriggerEvent::Canceled, this, &AArmedFpsCharacter::AimReleased).
+			       GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponHolsterAction, ETriggerEvent::Started, this,
+		                                           &AArmedFpsCharacter::ToggleWeaponHolstered).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[0], ETriggerEvent::Started, this,
+		                                           &AArmedFpsCharacter::SelectPistol).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[1], ETriggerEvent::Started, this,
+		                                           &AArmedFpsCharacter::SelectRifle).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[2], ETriggerEvent::Started, this,
+		                                           &AArmedFpsCharacter::SelectLauncher).GetHandle());
 		InstallWeaponContext();
 	}
 	else
@@ -401,7 +466,9 @@ void AArmedFpsCharacter::InstallWeaponContext()
 {
 	const APlayerController* PC = Cast<APlayerController>(Controller);
 	UEnhancedInputLocalPlayerSubsystem* Subsystem = PC && PC->IsLocalPlayerController()
-		? ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()) : nullptr;
+		                                                ? ULocalPlayer::GetSubsystem<
+			                                                UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer())
+		                                                : nullptr;
 	if (!Subsystem) { return; } // Non-local pawns have no keyboard subsystem.
 	if (WeaponInputSubsystem.Get() != Subsystem)
 	{

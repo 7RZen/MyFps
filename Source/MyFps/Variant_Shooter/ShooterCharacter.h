@@ -13,6 +13,7 @@ class UInputComponent;
 class UPawnNoiseEmitterComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FBulletCountUpdatedDelegate, int32, MagazineSize, int32, Bullets);
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FDamagedDelegate, float, LifePercent);
 
 /**
@@ -24,13 +25,12 @@ UCLASS(abstract)
 class MYFPS_API AShooterCharacter : public AMyFpsCharacter, public IShooterWeaponHolder
 {
 	GENERATED_BODY()
-	
+
 	/** AI Noise emitter component */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	UPawnNoiseEmitterComponent* PawnNoiseEmitter;
 
 protected:
-
 	/** Fire weapon input action */
 	UPROPERTY(EditAnywhere, Category ="Input")
 	UInputAction* FireAction;
@@ -87,20 +87,16 @@ protected:
 	FTimerHandle RespawnTimer;
 
 public:
-
 	/** Bullet count updated delegate */
 	FBulletCountUpdatedDelegate OnBulletCountUpdated;
 
 	/** Damaged delegate */
 	FDamagedDelegate OnDamaged;
 
-public:
-
 	/** Constructor */
 	AShooterCharacter();
 
 protected:
-
 	/** Gameplay initialization */
 	virtual void BeginPlay() override;
 
@@ -111,23 +107,21 @@ protected:
 	virtual void SetupPlayerInputComponent(UInputComponent* InputComponent) override;
 
 public:
-
 	/** Handle incoming damage */
-	virtual float TakeDamage(float Damage, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
-
-public:
+	virtual float TakeDamage(float Damage, const struct FDamageEvent& DamageEvent, AController* EventInstigator,
+	                         AActor* DamageCauser) override;
 
 	/** Handles aim inputs from either controls or UI interfaces */
 	virtual void DoAim(float Yaw, float Pitch) override;
 
 	/** Handles move inputs from either controls or UI interfaces */
-	virtual void DoMove(float Right, float Forward)  override;
+	virtual void DoMove(float Right, float Forward) override;
 
 	/** Handles jump start inputs from either controls or UI interfaces */
-	virtual void DoJumpStart()  override;
+	virtual void DoJumpStart() override;
 
 	/** Handles jump end inputs from either controls or UI interfaces */
-	virtual void DoJumpEnd()  override;
+	virtual void DoJumpEnd() override;
 
 	/** Handles start firing input */
 	UFUNCTION(BlueprintCallable, Category="Input")
@@ -140,8 +134,6 @@ public:
 	/** Handles switch weapon input */
 	UFUNCTION(BlueprintCallable, Category="Input")
 	virtual void DoSwitchWeapon();
-
-public:
 
 	//~Begin IShooterWeaponHolder interface
 
@@ -175,7 +167,6 @@ public:
 	//~End IShooterWeaponHolder interface
 
 protected:
-
 	/** Returns true if the character already owns a weapon of the given class */
 	AShooterWeapon* FindWeaponOfType(TSubclassOf<AShooterWeapon> WeaponClass) const;
 
@@ -190,7 +181,6 @@ protected:
 	void OnRespawn();
 
 public:
-
 	/** Returns true if the character is dead */
 	bool IsDead() const;
 

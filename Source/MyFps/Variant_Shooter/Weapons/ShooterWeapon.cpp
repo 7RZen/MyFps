@@ -137,15 +137,15 @@ void AShooterWeapon::StartFiring()
 	{
 		// fire the weapon right away
 		Fire();
-
-	} else {
-
+	}
+	else
+	{
 		// if we're full auto, schedule the next shot
 		if (bFullAuto)
 		{
-			GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::Fire, static_cast<float>(RemainingCooldown), false);
+			GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::Fire,
+			                                       static_cast<float>(RemainingCooldown), false);
 		}
-
 	}
 }
 
@@ -175,11 +175,12 @@ void AShooterWeapon::Fire()
 	{
 		if (bFullAuto)
 		{
-			GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::Fire, static_cast<float>(RemainingCooldown), false);
+			GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::Fire,
+			                                       static_cast<float>(RemainingCooldown), false);
 		}
 		return;
 	}
-	
+
 	// fire a projectile at the target
 	IShooterWeaponHolder* WeaponOwner = GetWeaponOwner();
 	if (!FireProjectile(WeaponOwner->GetWeaponTargetLocation()))
@@ -200,11 +201,12 @@ void AShooterWeapon::Fire()
 	{
 		// schedule the next shot
 		GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::Fire, GetRefireRate(), false);
-	} else {
-
+	}
+	else
+	{
 		// for semi-auto weapons, schedule the cooldown notification
-		GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::FireCooldownExpired, GetRefireRate(), false);
-
+		GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::FireCooldownExpired, GetRefireRate(),
+		                                       false);
 	}
 }
 
@@ -231,7 +233,7 @@ bool AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 	{
 		return false;
 	}
-	
+
 	// spawn the projectile
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -239,12 +241,14 @@ bool AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 	SpawnParams.Owner = GetOwner();
 	SpawnParams.Instigator = PawnOwner.Get();
 
-	AShooterProjectile* Projectile = GetWorld()->SpawnActor<AShooterProjectile>(ProjectileClass, ProjectileTransform, SpawnParams);
+	AShooterProjectile* Projectile = GetWorld()->SpawnActor<AShooterProjectile>(
+		ProjectileClass, ProjectileTransform, SpawnParams);
 
 	// set the noise tag on the projectile
 	if (!IsValid(Projectile))
 	{
-		UE_LOG(LogMyFps, Error, TEXT("%s: failed to spawn projectile %s."), *GetName(), *GetNameSafe(ProjectileClass.Get()));
+		UE_LOG(LogMyFps, Error, TEXT("%s: failed to spawn projectile %s."), *GetName(),
+		       *GetNameSafe(ProjectileClass.Get()));
 		return false;
 	}
 	Projectile->SetNoiseTag(NoiseOwnerTag);
@@ -331,7 +335,8 @@ bool AShooterWeapon::CalculateProjectileSpawnTransform(const FVector& TargetLoca
 	// A hand-animated muzzle can cross walls, ceilings or the floor too.
 	// AI holders retain their original muzzle/aim behavior.
 	const AMyFpsCharacter* PlayerCharacter = PawnOwner.IsValid() && Cast<APlayerController>(PawnOwner->GetController())
-		? Cast<AMyFpsCharacter>(PawnOwner.Get()) : nullptr;
+		                                         ? Cast<AMyFpsCharacter>(PawnOwner.Get())
+		                                         : nullptr;
 	if (PlayerCharacter)
 	{
 		const UCameraComponent* Camera = PlayerCharacter->GetFirstPersonCameraComponent();
@@ -340,11 +345,14 @@ bool AShooterWeapon::CalculateProjectileSpawnTransform(const FVector& TargetLoca
 			UE_LOG(LogMyFps, Error, TEXT("%s: player has no camera for safe muzzle spawning."), *GetName());
 			return false;
 		}
-		const AShooterProjectile* Defaults = ProjectileClass ? ProjectileClass->GetDefaultObject<AShooterProjectile>() : nullptr;
+		const AShooterProjectile* Defaults = ProjectileClass
+			                                     ? ProjectileClass->GetDefaultObject<AShooterProjectile>()
+			                                     : nullptr;
 		const USphereComponent* Collision = Defaults ? Defaults->FindComponentByClass<USphereComponent>() : nullptr;
 		if (!Collision)
 		{
-			UE_LOG(LogMyFps, Error, TEXT("%s: projectile has no sphere collision for safe muzzle spawning."), *GetName());
+			UE_LOG(LogMyFps, Error, TEXT("%s: projectile has no sphere collision for safe muzzle spawning."),
+			       *GetName());
 			return false;
 		}
 		// Projectiles spawn with OverrideRootScale and unit scale; use the root
@@ -358,8 +366,9 @@ bool AShooterWeapon::CalculateProjectileSpawnTransform(const FVector& TargetLoca
 		const FVector ViewOrigin = Camera->GetComponentLocation();
 		ViewForward = Camera->GetForwardVector();
 		if (GetWorld()->SweepSingleByChannel(Obstruction, ViewOrigin, SpawnLoc, FQuat::Identity,
-			Collision->GetCollisionObjectType(), FCollisionShape::MakeSphere(Radius), QueryParams,
-			FCollisionResponseParams(Collision->GetCollisionResponseToChannels())))
+		                                     Collision->GetCollisionObjectType(), FCollisionShape::MakeSphere(Radius),
+		                                     QueryParams,
+		                                     FCollisionResponseParams(Collision->GetCollisionResponseToChannels())))
 		{
 			if (Obstruction.bStartPenetrating)
 			{
@@ -377,8 +386,8 @@ bool AShooterWeapon::CalculateProjectileSpawnTransform(const FVector& TargetLoca
 	// Preserve library variance for normal muzzle spawning, but aim directly at
 	// the camera target when obstructed: random offsets can dwarf nearby targets.
 	FVector AimDirection = bClampedToView
-		? TargetLocation - SpawnLoc
-		: TargetLocation + (UKismetMathLibrary::RandomUnitVector() * AimVariance) - SpawnLoc;
+		                       ? TargetLocation - SpawnLoc
+		                       : TargetLocation + (UKismetMathLibrary::RandomUnitVector() * AimVariance) - SpawnLoc;
 	if (bClampedToView && (AimDirection.IsNearlyZero() || FVector::DotProduct(AimDirection, ViewForward) <= 0.0f))
 	{
 		AimDirection = ViewForward; // A near camera target must never fire backwards.

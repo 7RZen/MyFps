@@ -23,7 +23,8 @@ void AShooterGameMode::BeginPlay()
 	// Player 0 will be created automatically as part of regular game init
 	for (int32 i = 2; i <= NumberOfLocalPlayers; ++i)
 	{
-		if (AShooterPlayerController* NewPlayer = Cast<AShooterPlayerController>(UGameplayStatics::CreatePlayer(GetWorld(), -1, true)))
+		if (AShooterPlayerController* NewPlayer = Cast<AShooterPlayerController>(
+			UGameplayStatics::CreatePlayer(GetWorld(), -1, true)))
 		{
 			NewPlayer->SetTeam(1 - (i % 2));
 		}
@@ -52,7 +53,7 @@ AActor* AShooterGameMode::ChoosePlayerStart_Implementation(AController* Player)
 	// have we found at least one PlayerStart?
 	if (!PlayerStarts.IsEmpty())
 	{
-		return PlayerStarts[ FMath::RandRange(0, PlayerStarts.Num() - 1) ];
+		return PlayerStarts[FMath::RandRange(0, PlayerStarts.Num() - 1)];
 	}
 
 	// no PlayerStarts in the level

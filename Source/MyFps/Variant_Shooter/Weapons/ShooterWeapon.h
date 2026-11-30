@@ -24,7 +24,7 @@ UCLASS(abstract)
 class MYFPS_API AShooterWeapon : public AActor
 {
 	GENERATED_BODY()
-	
+
 	/** First person perspective mesh */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	USkeletalMeshComponent* FirstPersonMesh;
@@ -34,7 +34,6 @@ class MYFPS_API AShooterWeapon : public AActor
 	USkeletalMeshComponent* ThirdPersonMesh;
 
 protected:
-
 	/** Re-resolve the interface through a weak UObject reference before callbacks. */
 	TWeakObjectPtr<AActor> HolderActor;
 	IShooterWeaponHolder* GetWeaponOwner() const;
@@ -55,7 +54,7 @@ protected:
 	/** Keep the template's finite auto-refill behavior unless explicitly opted out. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo")
 	bool bInfiniteAmmo = false;
-	
+
 	/** Animation montage to play when firing this weapon */
 	UPROPERTY(EditAnywhere, Category="Animation")
 	UAnimMontage* FiringMontage;
@@ -117,27 +116,22 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Perception")
 	FName NoiseOwnerTag = FName("Shot");
 
-public:	
-
+public:
 	/** Constructor */
 	AShooterWeapon();
 
 protected:
-	
 	/** Gameplay initialization */
 	virtual void BeginPlay() override;
 
 	/** Gameplay Cleanup */
 	virtual void EndPlay(EEndPlayReason::Type EndPlayReason) override;
 
-protected:
-
 	/** Called when the weapon's owner is destroyed */
 	UFUNCTION()
 	void OnOwnerDestroyed(AActor* DestroyedActor);
 
 public:
-
 	/** Activates this weapon and gets it ready to fire */
 	void ActivateWeapon(const FName& OwnerTag);
 
@@ -151,7 +145,6 @@ public:
 	void StopFiring();
 
 protected:
-
 	/** Fire the weapon */
 	virtual void Fire();
 
@@ -166,7 +159,6 @@ protected:
 	bool CalculateProjectileSpawnTransform(const FVector& TargetLocation, FTransform& OutTransform) const;
 
 public:
-
 	/** Returns the first person mesh */
 	UFUNCTION(BlueprintPure, Category="Weapon")
 	USkeletalMeshComponent* GetFirstPersonMesh() const { return FirstPersonMesh; };

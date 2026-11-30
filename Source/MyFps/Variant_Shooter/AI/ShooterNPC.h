@@ -22,13 +22,11 @@ class MYFPS_API AShooterNPC : public AMyFpsCharacter, public IShooterWeaponHolde
 	GENERATED_BODY()
 
 public:
-
 	/** Current HP for this character. It dies if it reaches zero through damage */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Damage")
 	float CurrentHP = 100.0f;
 
 protected:
-
 	/** Name of the collision profile to use during ragdoll death */
 	UPROPERTY(EditAnywhere, Category="Damage")
 	FName RagdollCollisionProfile = FName("Ragdoll");
@@ -89,12 +87,10 @@ protected:
 	FTimerHandle DeathTimer;
 
 public:
-
 	/** Delegate called when this NPC dies */
 	FPawnDeathDelegate OnPawnDeath;
 
 protected:
-
 	/** Gameplay initialization */
 	virtual void BeginPlay() override;
 
@@ -102,11 +98,9 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 public:
-
 	/** Handle incoming damage */
-	virtual float TakeDamage(float Damage, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
-
-public:
+	virtual float TakeDamage(float Damage, const struct FDamageEvent& DamageEvent, AController* EventInstigator,
+	                         AActor* DamageCauser) override;
 
 	//~Begin IShooterWeaponHolder interface
 
@@ -140,7 +134,6 @@ public:
 	//~End IShooterWeaponHolder interface
 
 protected:
-
 	/** Called when HP is depleted and the character should die */
 	void Die();
 
@@ -148,7 +141,6 @@ protected:
 	void DeferredDestruction();
 
 public:
-
 	/** Signals this character to start shooting at the passed actor */
 	void StartShooting(AActor* ActorToShoot);
 

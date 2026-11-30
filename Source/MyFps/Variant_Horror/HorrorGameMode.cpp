@@ -45,7 +45,7 @@ AActor* AHorrorGameMode::ChoosePlayerStart_Implementation(AController* Player)
 	// have we found at least one PlayerStart?
 	if (!PlayerStarts.IsEmpty())
 	{
-		return PlayerStarts[ FMath::RandRange(0, PlayerStarts.Num() - 1) ];
+		return PlayerStarts[FMath::RandRange(0, PlayerStarts.Num() - 1)];
 	}
 
 	// no PlayerStarts in the level

@@ -53,7 +53,10 @@ namespace
 				{
 					if (!bLoggedCompactChainError)
 					{
-						UE_LOG(LogMyFps, Warning, TEXT("Quantum aiming: required right arm chain absent in evaluated LOD; keeping locomotion pose."));
+						UE_LOG(LogMyFps, Warning,
+						       TEXT(
+							       "Quantum aiming: required right arm chain absent in evaluated LOD; keeping locomotion pose."
+						       ));
 						bLoggedCompactChainError = true;
 					}
 					return bEvaluated;
@@ -68,12 +71,14 @@ namespace
 				const FVector Shoulder = UpperTransform.GetLocation();
 				const double Reach = FVector::Distance(Shoulder, LowerTransform.GetLocation())
 					+ FVector::Distance(LowerTransform.GetLocation(), HandTransform.GetLocation());
-				const FVector Effector = Shoulder + (AimHand.GetLocation() - Shoulder).GetClampedToMaxSize(Reach * 0.98);
+				const FVector Effector = Shoulder + (AimHand.GetLocation() - Shoulder).
+					GetClampedToMaxSize(Reach * 0.98);
 				AnimationCore::SolveTwoBoneIK(UpperTransform, LowerTransform, HandTransform,
-					AimElbow, Effector, false, 1.0, 1.0);
+				                              AimElbow, Effector, false, 1.0, 1.0);
 				HandTransform.SetRotation(AimHand.GetRotation());
 				const FBoneTransform ArmTransforms[] = {
-					FBoneTransform(Upper, UpperTransform), FBoneTransform(Lower, LowerTransform), FBoneTransform(Hand, HandTransform)
+					FBoneTransform(Upper, UpperTransform), FBoneTransform(Lower, LowerTransform),
+					FBoneTransform(Hand, HandTransform)
 				};
 				Pose.LocalBlendCSBoneTransforms(MakeArrayView(ArmTransforms), AimAlpha);
 				FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
@@ -118,8 +123,10 @@ bool UQuantumLocomotionAnimInstance::ValidateClips()
 	const USkeletalMesh* MeshAsset = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
 	const USkeleton* Skeleton = MeshAsset ? MeshAsset->GetSkeleton() : nullptr;
 	bool bValid = Skeleton != nullptr;
-	for (const UAnimSequence* Clip : { IdleAnimation.Get(), WalkAnimation.Get(), RunAnimation.Get(),
-		JumpAnimation.Get(), FallAnimation.Get(), LandAnimation.Get() })
+	for (const UAnimSequence* Clip : {
+		     IdleAnimation.Get(), WalkAnimation.Get(), RunAnimation.Get(),
+		     JumpAnimation.Get(), FallAnimation.Get(), LandAnimation.Get()
+	     })
 	{
 		if (!IsValid(Clip) || !Skeleton || Clip->GetSkeleton() != Skeleton
 			|| Clip->IsValidAdditive() || Clip->GetPlayLength() <= 0.0f)
@@ -128,8 +135,10 @@ bool UQuantumLocomotionAnimInstance::ValidateClips()
 			if (!bLoggedClipError)
 			{
 				UE_LOG(LogMyFps, Error,
-					TEXT("%s: Quantum locomotion requires six non-additive, nonempty clips on the body's exact skeleton. Invalid clip: %s; body: %s."),
-					*GetName(), *GetPathNameSafe(Clip), *GetPathNameSafe(MeshAsset));
+				       TEXT(
+					       "%s: Quantum locomotion requires six non-additive, nonempty clips on the body's exact skeleton. Invalid clip: %s; body: %s."
+				       ),
+				       *GetName(), *GetPathNameSafe(Clip), *GetPathNameSafe(MeshAsset));
 			}
 		}
 	}
@@ -194,8 +203,10 @@ void UQuantumLocomotionAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	{
 		if (!bLoggedOwnerError)
 		{
-			UE_LOG(LogMyFps, Warning, TEXT("%s: Quantum locomotion needs an owning MyFpsCharacter and CharacterMovement; playback paused."),
-				*GetName());
+			UE_LOG(LogMyFps, Warning,
+			       TEXT("%s: Quantum locomotion needs an owning MyFpsCharacter and CharacterMovement; playback paused."
+			       ),
+			       *GetName());
 			bLoggedOwnerError = true;
 		}
 		SetPlaying(false);
@@ -209,7 +220,7 @@ void UQuantumLocomotionAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	{
 		LandingTimeRemaining = 0.0f;
 		SelectClip(Movement->Velocity.Z > 0.0f ? JumpAnimation.Get() : FallAnimation.Get(),
-			Movement->Velocity.Z <= 0.0f, 1.0f);
+		           Movement->Velocity.Z <= 0.0f, 1.0f);
 	}
 	else
 	{
@@ -272,7 +283,9 @@ void UQuantumLocomotionAnimInstance::UpdateAim(float DeltaSeconds)
 	{
 		if (!bLoggedAimError)
 		{
-			UE_LOG(LogMyFps, Error, TEXT("%s: Quantum aiming requires upperarm_r -> lowerarm_r -> hand_r; keeping locomotion pose."), *GetName());
+			UE_LOG(LogMyFps, Error,
+			       TEXT("%s: Quantum aiming requires upperarm_r -> lowerarm_r -> hand_r; keeping locomotion pose."),
+			       *GetName());
 			bLoggedAimError = true;
 		}
 		Proxy.AimAlpha = 0.0f;
@@ -283,12 +296,15 @@ void UQuantumLocomotionAnimInstance::UpdateAim(float DeltaSeconds)
 	if (Character->IsAiming() && !Proxy.bAimTargetValid && !bLoggedAimTargetError)
 	{
 		UE_LOG(LogMyFps, Warning,
-			TEXT("%s: Quantum aim needs a valid equipped slot presentation and a finite weapon goal on a hand_r socket; keeping locomotion pose."),
-			*GetName());
+		       TEXT(
+			       "%s: Quantum aim needs a valid equipped slot presentation and a finite weapon goal on a hand_r socket; keeping locomotion pose."
+		       ),
+		       *GetName());
 		bLoggedAimTargetError = true;
 	}
 	const float Target = Character->IsAiming() && Proxy.bAimTargetValid ? 1.0f : 0.0f;
-	const float Blend = 1.0f - FMath::Exp(-FMath::Max(0.1f, Character->AimTransitionSpeed) * FMath::Max(0.0f, DeltaSeconds));
+	const float Blend = 1.0f - FMath::Exp(
+		-FMath::Max(0.1f, Character->AimTransitionSpeed) * FMath::Max(0.0f, DeltaSeconds));
 	Proxy.AimAlpha = FMath::Lerp(Proxy.AimAlpha, Target, Blend);
 	if (FMath::Abs(Proxy.AimAlpha - Target) < 0.0001f) { Proxy.AimAlpha = Target; }
 }

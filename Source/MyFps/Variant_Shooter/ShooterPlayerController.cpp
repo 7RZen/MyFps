@@ -25,7 +25,8 @@ void AShooterPlayerController::SetupInputComponent()
 	if (IsLocalPlayerController())
 	{
 		// add the input mapping contexts
-		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
+		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<
+			UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
 		{
 			for (UInputMappingContext* CurrentContext : DefaultMappingContexts)
 			{
@@ -51,11 +52,10 @@ void AShooterPlayerController::SetupInputComponent()
 			{
 				// add the controls to the player screen
 				MobileControlsWidget->AddToPlayerScreen(0);
-
-			} else {
-
+			}
+			else
+			{
 				UE_LOG(LogMyFps, Error, TEXT("Could not spawn mobile controls widget."));
-
 			}
 		}
 
@@ -65,11 +65,10 @@ void AShooterPlayerController::SetupInputComponent()
 		if (BulletCounterUI)
 		{
 			BulletCounterUI->AddToPlayerScreen(0);
-
-		} else {
-
+		}
+		else
+		{
 			UE_LOG(LogMyFps, Error, TEXT("Could not spawn bullet counter widget."));
-
 		}
 	}
 }
@@ -111,7 +110,8 @@ void AShooterPlayerController::OnPawnDestroyed(AActor* DestroyedActor)
 	{
 		// find the player start
 		TArray<AActor*> ActorList;
-		UGameplayStatics::GetAllActorsOfClassWithTag(GetWorld(), APlayerStart::StaticClass(), TeamTags[TeamByte], ActorList);
+		UGameplayStatics::GetAllActorsOfClassWithTag(GetWorld(), APlayerStart::StaticClass(), TeamTags[TeamByte],
+		                                             ActorList);
 
 		if (ActorList.Num() > 0)
 		{
@@ -121,7 +121,8 @@ void AShooterPlayerController::OnPawnDestroyed(AActor* DestroyedActor)
 			// spawn a character at the player start
 			const FTransform SpawnTransform = RandomPlayerStart->GetActorTransform();
 
-			if (AShooterCharacter* RespawnedCharacter = GetWorld()->SpawnActor<AShooterCharacter>(CharacterClass, SpawnTransform))
+			if (AShooterCharacter* RespawnedCharacter = GetWorld()->SpawnActor<AShooterCharacter>(
+				CharacterClass, SpawnTransform))
 			{
 				// possess the character
 				Possess(RespawnedCharacter);

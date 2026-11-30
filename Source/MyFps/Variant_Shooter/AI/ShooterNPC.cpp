@@ -33,7 +33,8 @@ void AShooterNPC::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	GetWorld()->GetTimerManager().ClearTimer(DeathTimer);
 }
 
-float AShooterNPC::TakeDamage(float Damage, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+float AShooterNPC::TakeDamage(float Damage, const struct FDamageEvent& DamageEvent, AController* EventInstigator,
+                              AActor* DamageCauser)
 {
 	// ignore if already dead
 	if (bIsDead)
@@ -61,7 +62,8 @@ void AShooterNPC::AttachWeaponMeshes(AShooterWeapon* WeaponToAttach)
 	WeaponToAttach->AttachToActor(this, AttachmentRule);
 
 	// attach the weapon meshes
-	WeaponToAttach->GetFirstPersonMesh()->AttachToComponent(GetFirstPersonMesh(), AttachmentRule, FirstPersonWeaponSocket);
+	WeaponToAttach->GetFirstPersonMesh()->AttachToComponent(GetFirstPersonMesh(), AttachmentRule,
+	                                                        FirstPersonWeaponSocket);
 	WeaponToAttach->GetThirdPersonMesh()->AttachToComponent(GetMesh(), AttachmentRule, ThirdPersonWeaponSocket);
 }
 
@@ -99,13 +101,12 @@ FVector AShooterNPC::GetWeaponTargetLocation()
 		// get the aim direction and apply randomness in a cone
 		AimDir = (AimTarget - AimSource).GetSafeNormal();
 		AimDir = UKismetMathLibrary::RandomUnitVectorInConeInDegrees(AimDir, AimVarianceHalfAngle);
-
-		
-	} else {
-
+	}
+	else
+	{
 		// no aim target, so just use the camera facing
-		AimDir = UKismetMathLibrary::RandomUnitVectorInConeInDegrees(GetFirstPersonCameraComponent()->GetForwardVector(), AimVarianceHalfAngle);
-
+		AimDir = UKismetMathLibrary::RandomUnitVectorInConeInDegrees(
+			GetFirstPersonCameraComponent()->GetForwardVector(), AimVarianceHalfAngle);
 	}
 
 	// calculate the unobstructed aim target location
@@ -184,7 +185,8 @@ void AShooterNPC::Die()
 	GetMesh()->SetPhysicsBlendWeight(1.0f);
 
 	// schedule actor destruction
-	GetWorld()->GetTimerManager().SetTimer(DeathTimer, this, &AShooterNPC::DeferredDestruction, DeferredDestructionTime, false);
+	GetWorld()->GetTimerManager().SetTimer(DeathTimer, this, &AShooterNPC::DeferredDestruction, DeferredDestructionTime,
+	                                       false);
 }
 
 void AShooterNPC::DeferredDestruction()

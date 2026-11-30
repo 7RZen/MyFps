@@ -16,12 +16,11 @@ void UEnvQueryContext_Target::ProvideContext(FEnvQueryInstance& QueryInstance, F
 		{
 			// add the controller's target actor to the context
 			UEnvQueryItemType_Actor::SetContextHelper(ContextData, Controller->GetCurrentTarget());
-
-		} else {
-
+		}
+		else
+		{
 			// if for any reason there's no target, default to the controller
 			UEnvQueryItemType_Actor::SetContextHelper(ContextData, Controller);
 		}
 	}
-
 }

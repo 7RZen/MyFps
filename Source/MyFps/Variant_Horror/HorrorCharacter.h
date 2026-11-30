@@ -10,6 +10,7 @@ class USpotLightComponent;
 class UInputAction;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FUpdateSprintMeterDelegate, float, Percentage);
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FSprintStateChangedDelegate, bool, bSprinting);
 
 /**
@@ -24,9 +25,8 @@ class MYFPS_API AHorrorCharacter : public AMyFpsCharacter
 	/** Player light source */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	USpotLightComponent* SpotLight;
-	
-protected:
 
+protected:
 	/** Fire weapon input action */
 	UPROPERTY(EditAnywhere, Category ="Input")
 	UInputAction* SprintAction;
@@ -68,7 +68,6 @@ protected:
 	FTimerHandle SprintTimer;
 
 public:
-
 	/** Delegate called when the sprint meter should be updated */
 	FUpdateSprintMeterDelegate OnSprintMeterUpdated;
 
@@ -76,7 +75,6 @@ public:
 	FSprintStateChangedDelegate OnSprintStateChanged;
 
 protected:
-
 	/** Constructor */
 	AHorrorCharacter();
 
@@ -88,8 +86,6 @@ protected:
 
 	/** Set up input action bindings */
 	virtual void SetupPlayerInputComponent(UInputComponent* InputComponent) override;
-
-protected:
 
 	/** Starts sprinting behavior */
 	UFUNCTION(BlueprintCallable, Category = "Input")

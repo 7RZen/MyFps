@@ -23,7 +23,7 @@ AMyFpsCharacter::AMyFpsCharacter()
 {
 	// Set size for collision capsule
 	GetCapsuleComponent()->InitCapsuleSize(55.f, 96.0f);
-	
+
 	// Create the first person mesh that will be viewed only by this character's owner
 	FirstPersonMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("First Person Mesh"));
 
@@ -35,7 +35,8 @@ AMyFpsCharacter::AMyFpsCharacter()
 	// Create the Camera Component	
 	FirstPersonCameraComponent = CreateDefaultSubobject<UCameraComponent>(TEXT("First Person Camera"));
 	FirstPersonCameraComponent->SetupAttachment(FirstPersonMesh, FName("head"));
-	FirstPersonCameraComponent->SetRelativeLocationAndRotation(FVector(-2.8f, 5.89f, 0.0f), FRotator(0.0f, 90.0f, -90.0f));
+	FirstPersonCameraComponent->SetRelativeLocationAndRotation(FVector(-2.8f, 5.89f, 0.0f),
+	                                                           FRotator(0.0f, 90.0f, -90.0f));
 	FirstPersonCameraComponent->bUsePawnControlRotation = true;
 	FirstPersonCameraComponent->bEnableFirstPersonFieldOfView = true;
 	FirstPersonCameraComponent->bEnableFirstPersonScale = true;
@@ -54,7 +55,7 @@ AMyFpsCharacter::AMyFpsCharacter()
 }
 
 void AMyFpsCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
-{	
+{
 	ClearCharacterInputBindings();
 	// Set up action bindings
 	if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent))
@@ -65,11 +66,13 @@ void AMyFpsCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 		{
 			if (Action)
 			{
-				CharacterBindingHandles.Add(EnhancedInputComponent->BindAction(Action, Event, this, Function).GetHandle());
+				CharacterBindingHandles.Add(
+					EnhancedInputComponent->BindAction(Action, Event, this, Function).GetHandle());
 			}
 			else
 			{
-				UE_LOG(LogMyFps, Error, TEXT("%s: missing template input action for event %d."), *GetName(), int32(Event));
+				UE_LOG(LogMyFps, Error, TEXT("%s: missing template input action for event %d."), *GetName(),
+				       int32(Event));
 			}
 		};
 		// Jumping
@@ -103,7 +106,10 @@ void AMyFpsCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 	}
 	else
 	{
-		UE_LOG(LogMyFps, Error, TEXT("'%s' Failed to find an Enhanced Input Component! This template is built to use the Enhanced Input system. If you intend to use the legacy system, then you will need to update this C++ file."), *GetNameSafe(this));
+		UE_LOG(LogMyFps, Error,
+		       TEXT(
+			       "'%s' Failed to find an Enhanced Input Component! This template is built to use the Enhanced Input system. If you intend to use the legacy system, then you will need to update this C++ file."
+		       ), *GetNameSafe(this));
 	}
 }
 
@@ -115,7 +121,6 @@ void AMyFpsCharacter::MoveInput(const FInputActionValue& Value)
 
 	// pass the axis values to the move input
 	DoMove(MovementVector.X, MovementVector.Y);
-
 }
 
 void AMyFpsCharacter::LookInput(const FInputActionValue& Value)
@@ -125,7 +130,6 @@ void AMyFpsCharacter::LookInput(const FInputActionValue& Value)
 
 	// pass the axis values to the aim input
 	DoAim(LookAxisVector.X, LookAxisVector.Y);
-
 }
 
 void AMyFpsCharacter::DoAim(float Yaw, float Pitch)
@@ -175,7 +179,8 @@ void AMyFpsCharacter::DoJumpStart()
 		// covers stepping off a ledge (native bookkeeping skips to jump two), and
 		// does not depend on Blueprint OnJumped implementations calling Super.
 		GetCharacterMovement()->JumpZVelocity = GetCharacterMovement()->IsFalling()
-			? SecondJumpVelocity : NormalJumpVelocity;
+			                                        ? SecondJumpVelocity
+			                                        : NormalJumpVelocity;
 	}
 	// pass Jump to the character
 	Jump();
@@ -197,13 +202,15 @@ void AMyFpsCharacter::BeginPlay()
 		return;
 	}
 
-	StandingCapsuleHalfHeight = GetClass()->GetDefaultObject<AMyFpsCharacter>()->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+	StandingCapsuleHalfHeight = GetClass()->GetDefaultObject<AMyFpsCharacter>()->GetCapsuleComponent()->
+	                                        GetUnscaledCapsuleHalfHeight();
 	const float Radius = GetCapsuleComponent()->GetUnscaledCapsuleRadius();
 	CrouchCapsuleHalfHeight = FMath::Clamp(CrouchCapsuleHalfHeight, Radius, StandingCapsuleHalfHeight);
 	ProneCapsuleHalfHeight = FMath::Clamp(ProneCapsuleHalfHeight, Radius, CrouchCapsuleHalfHeight);
 	if (ProneCapsuleHalfHeight >= CrouchCapsuleHalfHeight || CrouchCapsuleHalfHeight >= StandingCapsuleHalfHeight)
 	{
-		UE_LOG(LogMyFps, Error, TEXT("%s: stance half heights must satisfy radius <= prone < crouch < standing."), *GetName());
+		UE_LOG(LogMyFps, Error, TEXT("%s: stance half heights must satisfy radius <= prone < crouch < standing."),
+		       *GetName());
 	}
 	SecondJumpVelocity = FMath::Max(SecondJumpVelocity, NormalJumpVelocity + 1.0f);
 	SlideDuration = FMath::Max(SlideDuration, 0.01f);
@@ -222,8 +229,10 @@ void AMyFpsCharacter::BeginPlay()
 	UpdateMovementSpeed();
 	OnCharacterMovementUpdated.AddUniqueDynamic(this, &AMyFpsCharacter::MovementUpdated);
 	GetCapsuleComponent()->OnComponentHit.AddUniqueDynamic(this, &AMyFpsCharacter::CapsuleHit);
-	DeactivationHandle = FCoreDelegates::ApplicationWillDeactivateDelegate.AddUObject(this, &AMyFpsCharacter::ResetAdvancedMovementInput);
-	BackgroundHandle = FCoreDelegates::ApplicationWillEnterBackgroundDelegate.AddUObject(this, &AMyFpsCharacter::ResetAdvancedMovementInput);
+	DeactivationHandle = FCoreDelegates::ApplicationWillDeactivateDelegate.AddUObject(
+		this, &AMyFpsCharacter::ResetAdvancedMovementInput);
+	BackgroundHandle = FCoreDelegates::ApplicationWillEnterBackgroundDelegate.AddUObject(
+		this, &AMyFpsCharacter::ResetAdvancedMovementInput);
 }
 
 void AMyFpsCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -255,8 +264,10 @@ EFpsMovementStance AMyFpsCharacter::GetMovementStance() const
 	{
 		return EFpsMovementStance::Standing;
 	}
-	return bEnableAdvancedMovement && GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() <= ProneCapsuleHalfHeight + UE_KINDA_SMALL_NUMBER
-		? EFpsMovementStance::Prone : EFpsMovementStance::Crouched;
+	return bEnableAdvancedMovement && GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() <= ProneCapsuleHalfHeight +
+	       UE_KINDA_SMALL_NUMBER
+		       ? EFpsMovementStance::Prone
+		       : EFpsMovementStance::Crouched;
 }
 
 bool AMyFpsCharacter::IsTacticalSprinting() const
@@ -271,10 +282,16 @@ void AMyFpsCharacter::UpdateMovementSpeed()
 		return;
 	}
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
-	Movement->MaxWalkSpeed = bSliding ? SlideEntrySpeed :
-		(bWalkHeld ? WalkMovementSpeed : (IsTacticalSprinting() ? TacticalSprintMovementSpeed : RunMovementSpeed));
-	Movement->MaxWalkSpeedCrouched = bSliding ? SlideEntrySpeed :
-		(GetMovementStance() == EFpsMovementStance::Prone ? ProneMovementSpeed : CrouchMovementSpeed);
+	Movement->MaxWalkSpeed = bSliding
+		                         ? SlideEntrySpeed
+		                         : (bWalkHeld
+			                            ? WalkMovementSpeed
+			                            : (IsTacticalSprinting() ? TacticalSprintMovementSpeed : RunMovementSpeed));
+	Movement->MaxWalkSpeedCrouched = bSliding
+		                                 ? SlideEntrySpeed
+		                                 : (GetMovementStance() == EFpsMovementStance::Prone
+			                                    ? ProneMovementSpeed
+			                                    : CrouchMovementSpeed);
 	// Walk always caps movement, including lowered stances.
 	if (bWalkHeld && !bSliding)
 	{
@@ -298,7 +315,8 @@ void AMyFpsCharacter::UpdateStance()
 		// Native Crouch can also resize an already crouched capsule, preserving its base
 		// on ground and rejecting an obstructed expansion from prone to crouch.
 		if (Movement->CanCrouchInCurrentState() &&
-			(!IsCrouched() || !FMath::IsNearlyEqual(GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight(), DesiredHeight)))
+			(!IsCrouched() || !FMath::IsNearlyEqual(GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight(),
+			                                        DesiredHeight)))
 		{
 			Movement->Crouch();
 		}
@@ -449,10 +467,11 @@ void AMyFpsCharacter::MovementUpdated(float DeltaSeconds, FVector OldLocation, F
 }
 
 void AMyFpsCharacter::CapsuleHit(UPrimitiveComponent* HitComponent, AActor* OtherActor,
-	UPrimitiveComponent* OtherComponent, FVector NormalImpulse, const FHitResult& Hit)
+                                 UPrimitiveComponent* OtherComponent, FVector NormalImpulse, const FHitResult& Hit)
 {
 	if (bSliding && Hit.bBlockingHit && !GetCharacterMovement()->IsWalkable(Hit) &&
-		FVector::DotProduct(Hit.ImpactNormal.GetSafeNormal2D(), (Hit.TraceEnd - Hit.TraceStart).GetSafeNormal2D()) < -0.2f)
+		FVector::DotProduct(Hit.ImpactNormal.GetSafeNormal2D(), (Hit.TraceEnd - Hit.TraceStart).GetSafeNormal2D()) < -
+		0.2f)
 	{
 		EndSlide();
 	}
@@ -483,15 +502,18 @@ void AMyFpsCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 	if (bMovementInitialized)
 	{
 		const EFpsMovementStance Stance = GetMovementStance();
-		const float TargetDrop = Stance == EFpsMovementStance::Prone ? ProneViewDrop :
-			(Stance == EFpsMovementStance::Standing ? 0.0f : CrouchViewDrop);
+		const float TargetDrop = Stance == EFpsMovementStance::Prone
+			                         ? ProneViewDrop
+			                         : (Stance == EFpsMovementStance::Standing ? 0.0f : CrouchViewDrop);
 		CurrentViewDrop = FMath::FInterpTo(CurrentViewDrop, TargetDrop, DeltaTime, StanceViewInterpSpeed);
 		if (const USceneComponent* Parent = FirstPersonCameraComponent->GetAttachParent())
 		{
 			// Native crouch compensates the mesh's Z when lowering the capsule.
 			// Add a world-vertical view offset in the *socket's* axes, not local camera Z.
-			const FTransform SocketTransform = Parent->GetSocketTransform(FirstPersonCameraComponent->GetAttachSocketName());
-			const FVector LocalOffset = SocketTransform.InverseTransformVector(FVector(0.0f, 0.0f, -CurrentViewDrop * GetCapsuleComponent()->GetShapeScale()));
+			const FTransform SocketTransform = Parent->GetSocketTransform(
+				FirstPersonCameraComponent->GetAttachSocketName());
+			const FVector LocalOffset = SocketTransform.InverseTransformVector(
+				FVector(0.0f, 0.0f, -CurrentViewDrop * GetCapsuleComponent()->GetShapeScale()));
 			FirstPersonCameraComponent->SetRelativeLocation(InitialCameraRelativeLocation + LocalOffset);
 		}
 	}
@@ -526,7 +548,9 @@ void AMyFpsCharacter::InstallMovementContext()
 	}
 	const APlayerController* PC = Cast<APlayerController>(Controller);
 	UEnhancedInputLocalPlayerSubsystem* Subsystem = PC && PC->IsLocalPlayerController()
-		? ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()) : nullptr;
+		                                                ? ULocalPlayer::GetSubsystem<
+			                                                UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer())
+		                                                : nullptr;
 	if (!Subsystem)
 	{
 		// AI and non-local/test controllers do not own keyboard mapping contexts.
@@ -598,12 +622,34 @@ void AMyFpsCharacter::DisableInput(APlayerController* PlayerController)
 	}
 }
 
-void AMyFpsCharacter::SprintStarted() { SetTacticalSprint(true); bSprintFromInput = bSprintHeld; }
+void AMyFpsCharacter::SprintStarted()
+{
+	SetTacticalSprint(true);
+	bSprintFromInput = bSprintHeld;
+}
+
 void AMyFpsCharacter::SprintReleased() { SetTacticalSprint(false); }
-void AMyFpsCharacter::WalkStarted() { SetWalking(true); bWalkFromInput = bWalkHeld; }
+
+void AMyFpsCharacter::WalkStarted()
+{
+	SetWalking(true);
+	bWalkFromInput = bWalkHeld;
+}
+
 void AMyFpsCharacter::WalkReleased() { SetWalking(false); }
-void AMyFpsCharacter::CrouchStarted() { SetCrouchHeld(true); bCrouchFromInput = bCrouchHeld; }
+
+void AMyFpsCharacter::CrouchStarted()
+{
+	SetCrouchHeld(true);
+	bCrouchFromInput = bCrouchHeld;
+}
+
 void AMyFpsCharacter::CrouchReleased() { SetCrouchHeld(false); }
 void AMyFpsCharacter::ProneStarted() { ToggleProne(); }
 void AMyFpsCharacter::SlideStarted() { TryStartSlide(); }
-void AMyFpsCharacter::JumpStarted() { DoJumpStart(); bJumpFromInput = bEnableAdvancedMovement && bJumpHeld; }
+
+void AMyFpsCharacter::JumpStarted()
+{
+	DoJumpStart();
+	bJumpFromInput = bEnableAdvancedMovement && bJumpHeld;
+}

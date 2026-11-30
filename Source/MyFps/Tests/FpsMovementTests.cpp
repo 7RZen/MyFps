@@ -55,19 +55,23 @@ namespace FpsMovementTests
 			: LocalPlayer(nullptr)
 		{
 			UClass* CharacterClass = LoadClass<AMyFpsCharacter>(nullptr,
-				TEXT("/Game/FirstPerson/Blueprints/BP_FirstPersonCharacter.BP_FirstPersonCharacter_C"));
+			                                                    TEXT(
+				                                                    "/Game/FirstPerson/Blueprints/BP_FirstPersonCharacter.BP_FirstPersonCharacter_C"));
 			UClass* ControllerClass = LoadClass<AMyFpsPlayerController>(nullptr,
-				TEXT("/Game/FirstPerson/Blueprints/BP_FirstPersonPlayerController.BP_FirstPersonPlayerController_C"));
+			                                                            TEXT(
+				                                                            "/Game/FirstPerson/Blueprints/BP_FirstPersonPlayerController.BP_FirstPersonPlayerController_C"));
 			if (!CharacterClass || !ControllerClass || !GEngine)
 			{
 				return;
 			}
 			const UWorld::InitializationValues Values = UWorld::InitializationValues()
-				.AllowAudioPlayback(false).RequiresHitProxies(false).CreatePhysicsScene(true)
-				.CreateNavigation(false).CreateAISystem(false).CreateFXSystem(false)
-				.EnableTraceCollision(true).SetTransactional(false);
+			                                            .AllowAudioPlayback(false).RequiresHitProxies(false).
+			                                            CreatePhysicsScene(true)
+			                                            .CreateNavigation(false).CreateAISystem(false).CreateFXSystem(
+				                                            false)
+			                                            .EnableTraceCollision(true).SetTransactional(false);
 			World = UWorld::CreateWorld(EWorldType::Game, false, NAME_None, nullptr, true,
-				ERHIFeatureLevel::Num, &Values);
+			                            ERHIFeatureLevel::Num, &Values);
 			GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
 			World->InitializeActorsForPlay(FURL());
 			AddBox(FVector(0, 0, -20), FVector(10000, 10000, 20));
@@ -85,7 +89,7 @@ namespace FpsMovementTests
 			FActorSpawnParameters Params;
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 			Character = World->SpawnActor<AMyFpsCharacter>(CharacterClass, FVector(0, 0, 98),
-				FRotator::ZeroRotator, Params);
+			                                               FRotator::ZeroRotator, Params);
 			if (Character)
 			{
 				Controller->Possess(Character);
@@ -104,7 +108,7 @@ namespace FpsMovementTests
 			return Test.TestTrue(TEXT("Native CMC fixture is locally controlled"), Character->IsLocallyControlled())
 				&& Test.TestTrue(TEXT("Single-player fixture has authority"), Character->HasAuthority())
 				&& Test.TestTrue(TEXT("Native initial tick found a walkable floor"),
-					Character->GetCharacterMovement()->CurrentFloor.IsWalkableFloor());
+				                 Character->GetCharacterMovement()->CurrentFloor.IsWalkableFloor());
 		}
 
 		~FMovementWorld()
@@ -147,7 +151,11 @@ namespace FpsMovementTests
 			{
 				if (bMoveForward)
 				{
-					struct { float Right; float Forward; } Params{0.0f, 1.0f};
+					struct
+					{
+						float Right;
+						float Forward;
+					} Params{0.0f, 1.0f};
 					Character->ProcessEvent(Character->FindFunctionChecked(TEXT("DoMove")), &Params);
 				}
 				Character->GetCharacterMovement()->TickComponent(Seconds / Frames, LEVELTICK_All, nullptr);
@@ -156,12 +164,14 @@ namespace FpsMovementTests
 
 		void Jump(bool bPressed)
 		{
-			Character->ProcessEvent(Character->FindFunctionChecked(bPressed ? TEXT("DoJumpStart") : TEXT("DoJumpEnd")), nullptr);
+			Character->ProcessEvent(Character->FindFunctionChecked(bPressed ? TEXT("DoJumpStart") : TEXT("DoJumpEnd")),
+			                        nullptr);
 		}
 
 		void RebuildInputMappings()
 		{
-			UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+			UEnhancedInputLocalPlayerSubsystem* Subsystem = LocalPlayer->GetSubsystem<
+				UEnhancedInputLocalPlayerSubsystem>();
 			FModifyContextOptions Options;
 			Options.bForceImmediately = true;
 			Subsystem->RequestRebuildControlMappings(Options);
@@ -236,6 +246,7 @@ namespace FpsMovementTests
 				TickQuantumPose(DeltaSeconds);
 			}
 		}
+
 		float BaseZ() const
 		{
 			return Character->GetActorLocation().Z - Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
@@ -300,6 +311,7 @@ namespace FpsMovementTests
 					}
 				}));
 		}
+
 		~FShotRecorder() { World->RemoveOnActorSpawnedHandler(Handle); }
 	};
 
@@ -312,7 +324,7 @@ namespace FpsMovementTests
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsStanceTest, "MyFps.Movement.StancesAndBlockedExpansion",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FFpsStanceTest::RunTest(const FString& Parameters)
 {
@@ -344,10 +356,13 @@ bool FFpsStanceTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("No sprint in crouch"), Character->IsTacticalSprinting());
 	Character->SetCrouchHeld(false);
 	TestTrue(TEXT("Prone accepted"), Character->ToggleProne());
-	TestTrue(TEXT("Prone collision is smaller than crouch"), Character->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() < Character->CrouchCapsuleHalfHeight);
+	TestTrue(
+		TEXT("Prone collision is smaller than crouch"),
+		Character->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() < Character->CrouchCapsuleHalfHeight);
 	TestTrue(TEXT("Prone preserves base"), FMath::IsNearlyEqual(Base, Fixture.BaseZ(), 0.02f));
 	Fixture.Step(1.0f, true);
-	TestTrue(TEXT("Crawl speed wins over held sprint"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 100.0f, 2.0f));
+	TestTrue(TEXT("Crawl speed wins over held sprint"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 100.0f,
+	                                                                         2.0f));
 	FMinimalViewInfo ProneView;
 	Fixture.CalcCamera(1.0f, ProneView);
 	TestTrue(TEXT("Prone view below crouch view"), CrouchView.Location.Z - ProneView.Location.Z > 40.0f);
@@ -358,7 +373,9 @@ bool FFpsStanceTest::RunTest(const FString& Parameters)
 	Character->SetCrouchHeld(true);
 	Fixture.Jump(true);
 	Fixture.Step(0.05f);
-	TestTrue(TEXT("Neither crouch nor stand can expand through low ceiling"), Character->GetMovementStance() == EFpsMovementStance::Prone);
+	TestTrue(
+		TEXT("Neither crouch nor stand can expand through low ceiling"),
+		Character->GetMovementStance() == EFpsMovementStance::Prone);
 	TestEqual(TEXT("Blocked stance jump is not queued"), Character->JumpCurrentCount, 0);
 	Fixture.Jump(false);
 	Ceiling->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -372,7 +389,7 @@ bool FFpsStanceTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsSlideTest, "MyFps.Movement.SlideMomentumAndExits",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FFpsSlideTest::RunTest(const FString& Parameters)
 {
@@ -402,7 +419,7 @@ bool FFpsSlideTest::RunTest(const FString& Parameters)
 	Fixture.Step(0.2f, true);
 	TestTrue(TEXT("Slide carries real momentum"), Character->GetActorLocation().X - Start.X > 100.0f);
 	TestTrue(TEXT("Slide decays without crouch-speed clamping or input acceleration"),
-		Movement->Velocity.Size2D() > 300.0f && Movement->Velocity.Size2D() < 800.0f);
+	         Movement->Velocity.Size2D() > 300.0f && Movement->Velocity.Size2D() < 800.0f);
 	Movement->Velocity = FVector(100, 0, 0);
 	Fixture.Step(0.01f);
 	TestTrue(TEXT("Low speed exits slide"), Character->GetMovementStance() != EFpsMovementStance::Sliding);
@@ -426,7 +443,9 @@ bool FFpsSlideTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Jump-exit slide starts"), Character->TryStartSlide());
 	Fixture.Jump(true);
 	Fixture.Step(0.01f);
-	TestTrue(TEXT("Slide jump restores full capsule and jumps"), !Character->IsCrouched() && Movement->IsFalling() && Character->JumpCurrentCount == 1);
+	TestTrue(
+		TEXT("Slide jump restores full capsule and jumps"),
+		!Character->IsCrouched() && Movement->IsFalling() && Character->JumpCurrentCount == 1);
 	CheckRestored();
 	Fixture.Jump(false);
 	for (int32 Frame = 0; Frame < 240 && Movement->IsFalling(); ++Frame) { Fixture.Step(1.0f / 120); }
@@ -455,7 +474,9 @@ bool FFpsSlideTest::RunTest(const FString& Parameters)
 	Movement->Velocity = FVector(800, 0, 0);
 	TestTrue(TEXT("Disable-input slide starts"), Character->TryStartSlide());
 	Character->DisableInput(Fixture.Controller);
-	TestTrue(TEXT("Disabled input exits slide synchronously"), Character->GetMovementStance() != EFpsMovementStance::Sliding);
+	TestTrue(
+		TEXT("Disabled input exits slide synchronously"),
+		Character->GetMovementStance() != EFpsMovementStance::Sliding);
 	Character->SetTacticalSprint(true);
 	TestFalse(TEXT("Cannot sprint when input disabled"), Character->IsTacticalSprinting());
 	CheckRestored();
@@ -463,7 +484,7 @@ bool FFpsSlideTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsJumpTest, "MyFps.Movement.FreshPressDoubleJump",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FFpsJumpTest::RunTest(const FString& Parameters)
 {
@@ -516,7 +537,7 @@ bool FFpsJumpTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsBlueprintInputTest, "MyFps.Movement.DefaultBlueprintInputLifecycle",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FFpsBlueprintInputTest::RunTest(const FString& Parameters)
 {
@@ -524,18 +545,22 @@ bool FFpsBlueprintInputTest::RunTest(const FString& Parameters)
 	FMovementWorld Fixture;
 	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
 	UInputMappingContext* Context = GetRuntimeContext(Fixture.Character);
-	UEnhancedInputLocalPlayerSubsystem* Subsystem = Fixture.LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+	UEnhancedInputLocalPlayerSubsystem* Subsystem = Fixture.LocalPlayer->GetSubsystem<
+		UEnhancedInputLocalPlayerSubsystem>();
 	UEnhancedPlayerInput* PlayerInput = Cast<UEnhancedPlayerInput>(Fixture.Controller->PlayerInput);
 	if (!TestNotNull(TEXT("Runtime context created without asset assignment"), Context) ||
 		!TestNotNull(TEXT("Local input subsystem"), Subsystem) ||
 		!TestNotNull(TEXT("Enhanced player input configured by project"), PlayerInput)) { return false; }
 	TestTrue(TEXT("Actual template Blueprint controller"), Fixture.Controller->IsA<AMyFpsPlayerController>());
-	UInputMappingContext* DefaultContext = LoadObject<UInputMappingContext>(nullptr, TEXT("/Game/Input/IMC_Default.IMC_Default"));
-	UInputMappingContext* MouseContext = LoadObject<UInputMappingContext>(nullptr, TEXT("/Game/Input/IMC_MouseLook.IMC_MouseLook"));
+	UInputMappingContext* DefaultContext = LoadObject<UInputMappingContext>(
+		nullptr, TEXT("/Game/Input/IMC_Default.IMC_Default"));
+	UInputMappingContext* MouseContext = LoadObject<UInputMappingContext>(
+		nullptr, TEXT("/Game/Input/IMC_MouseLook.IMC_MouseLook"));
 	if (!TestNotNull(TEXT("Original default IMC asset"), DefaultContext) ||
 		!TestNotNull(TEXT("Original mouse-look IMC asset"), MouseContext)) { return false; }
 	TestTrue(TEXT("Blueprint controller installed original default IMC"), Subsystem->HasMappingContext(DefaultContext));
-	TestTrue(TEXT("Blueprint controller installed original mouse-look IMC"), Subsystem->HasMappingContext(MouseContext));
+	TestTrue(
+		TEXT("Blueprint controller installed original mouse-look IMC"), Subsystem->HasMappingContext(MouseContext));
 	TestTrue(TEXT("Context automatically installed"), Subsystem->HasMappingContext(Context));
 	TestEqual(TEXT("Only five extra keyboard mappings"), Context->GetMappings().Num(), 5);
 	Fixture.RebuildInputMappings();
@@ -543,17 +568,18 @@ bool FFpsBlueprintInputTest::RunTest(const FString& Parameters)
 	Fixture.Key(EKeys::W, true);
 	Fixture.InputStep(1.0f);
 	TestTrue(TEXT("Real W key through original IMC drives native run physics"),
-		FMath::IsNearlyEqual(Fixture.Character->GetVelocity().Size2D(), 600.0f, 2.0f));
+	         FMath::IsNearlyEqual(Fixture.Character->GetVelocity().Size2D(), 600.0f, 2.0f));
 	Fixture.Key(EKeys::W, false);
 	Fixture.Key(EKeys::SpaceBar, true);
 	TestTrue(TEXT("Real Space key through original IMC performs native jump"),
-		Fixture.Character->JumpCurrentCount == 1 && Fixture.Character->GetCharacterMovement()->IsFalling());
+	         Fixture.Character->JumpCurrentCount == 1 && Fixture.Character->GetCharacterMovement()->IsFalling());
 	Fixture.Key(EKeys::SpaceBar, false);
 	for (int32 Frame = 0; Frame < 240 && Fixture.Character->GetCharacterMovement()->IsFalling(); ++Frame)
 	{
 		Fixture.InputStep(1.0f / 120);
 	}
-	TestTrue(TEXT("Keyboard jump lands on fixture floor"), Fixture.Character->GetCharacterMovement()->IsMovingOnGround());
+	TestTrue(
+		TEXT("Keyboard jump lands on fixture floor"), Fixture.Character->GetCharacterMovement()->IsMovingOnGround());
 
 	Fixture.Key(EKeys::LeftShift, true);
 	TestTrue(TEXT("Shift starts sprint"), Fixture.Character->IsTacticalSprinting());
@@ -564,7 +590,8 @@ bool FFpsBlueprintInputTest::RunTest(const FString& Parameters)
 	Fixture.Key(EKeys::LeftAlt, false);
 	TestTrue(TEXT("Actual Alt release resumes sprint"), Fixture.Character->IsTacticalSprinting());
 	Fixture.Key(EKeys::LeftAlt, true);
-	TestTrue(TEXT("Synthetic Canceled Alt executes release"), SendCanceledEvent(Fixture.Character, Context, EKeys::LeftAlt));
+	TestTrue(TEXT("Synthetic Canceled Alt executes release"), SendCanceledEvent(Fixture.Character, Context,
+		         EKeys::LeftAlt));
 	TestTrue(TEXT("Sprint resumes after canceled walk"), Fixture.Character->IsTacticalSprinting());
 	Fixture.Key(EKeys::LeftAlt, false);
 	Fixture.Key(EKeys::LeftControl, true);
@@ -572,7 +599,8 @@ bool FFpsBlueprintInputTest::RunTest(const FString& Parameters)
 	Fixture.Key(EKeys::LeftControl, false);
 	TestFalse(TEXT("Actual Ctrl release restores collision"), Fixture.Character->IsCrouched());
 	Fixture.Key(EKeys::LeftControl, true);
-	TestTrue(TEXT("Synthetic Canceled crouch executes"), SendCanceledEvent(Fixture.Character, Context, EKeys::LeftControl));
+	TestTrue(TEXT("Synthetic Canceled crouch executes"), SendCanceledEvent(Fixture.Character, Context,
+	                                                                       EKeys::LeftControl));
 	TestFalse(TEXT("Canceled crouch restores collision"), Fixture.Character->IsCrouched());
 	Fixture.Key(EKeys::LeftControl, false);
 	Fixture.Key(EKeys::LeftShift, false);
@@ -589,7 +617,8 @@ bool FFpsBlueprintInputTest::RunTest(const FString& Parameters)
 	Subsystem->RemoveMappingContext(Context, Options);
 	Subsystem->ControlMappingsRebuiltThisFrame();
 	TestFalse(TEXT("Context removal clears held sprint"), Fixture.Character->IsTacticalSprinting());
-	TestTrue(TEXT("Runtime context removal leaves default IMC installed"), Subsystem->HasMappingContext(DefaultContext));
+	TestTrue(
+		TEXT("Runtime context removal leaves default IMC installed"), Subsystem->HasMappingContext(DefaultContext));
 	Fixture.Key(EKeys::LeftShift, false);
 	Fixture.Character->PawnClientRestart();
 	Fixture.RebuildInputMappings();
@@ -601,20 +630,27 @@ bool FFpsBlueprintInputTest::RunTest(const FString& Parameters)
 	Fixture.RebuildInputMappings();
 	TestTrue(TEXT("Repossess restores mapping"), Subsystem->HasMappingContext(Context));
 	Fixture.Key(EKeys::Z, true);
-	TestTrue(TEXT("Real Z after repossession enters prone"), Fixture.Character->GetMovementStance() == EFpsMovementStance::Prone);
+	TestTrue(
+		TEXT("Real Z after repossession enters prone"),
+		Fixture.Character->GetMovementStance() == EFpsMovementStance::Prone);
 	Fixture.Key(EKeys::Z, false);
 	Fixture.Key(EKeys::Z, true);
-	TestTrue(TEXT("Second real Z press restores standing"), Fixture.Character->GetMovementStance() == EFpsMovementStance::Standing);
+	TestTrue(
+		TEXT("Second real Z press restores standing"),
+		Fixture.Character->GetMovementStance() == EFpsMovementStance::Standing);
 	Fixture.Key(EKeys::Z, false);
 	Fixture.Character->GetCharacterMovement()->Velocity = FVector(800, 0, 0);
 	Fixture.Key(EKeys::C, true);
 	TestTrue(TEXT("Real C key starts slide"), Fixture.Character->GetMovementStance() == EFpsMovementStance::Sliding);
 	Fixture.Key(EKeys::C, false);
 	const UEnhancedInputComponent* InputComponent = Cast<UEnhancedInputComponent>(Fixture.Character->InputComponent);
-	for (const TCHAR* Name : { TEXT("JumpAction"), TEXT("MoveAction"), TEXT("LookAction"), TEXT("MouseLookAction") })
+	for (const TCHAR* Name : {TEXT("JumpAction"), TEXT("MoveAction"), TEXT("LookAction"), TEXT("MouseLookAction")})
 	{
 		const FObjectPropertyBase* Property = FindFProperty<FObjectPropertyBase>(AMyFpsCharacter::StaticClass(), Name);
-		const UInputAction* Action = Property ? Cast<UInputAction>(Property->GetObjectPropertyValue_InContainer(Fixture.Character)) : nullptr;
+		const UInputAction* Action = Property
+			                             ? Cast<UInputAction>(
+				                             Property->GetObjectPropertyValue_InContainer(Fixture.Character))
+			                             : nullptr;
 		TestNotNull(FString::Printf(TEXT("Default Blueprint assigns %s"), Name), Action);
 		bool bBound = false;
 		for (const TUniquePtr<FEnhancedInputActionEventBinding>& Binding : InputComponent->GetActionEventBindings())
@@ -627,11 +663,12 @@ bool FFpsBlueprintInputTest::RunTest(const FString& Parameters)
 			Fixture.Controller->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::MouseX, IE_Axis, 3.0f));
 			Fixture.InputStep(1.0f / 120);
 			TestTrue(TEXT("Real mouse-axis input flows through original mouse-look IMC"),
-				PlayerInput->GetActionValue(Action).GetMagnitude() > UE_SMALL_NUMBER);
+			         PlayerInput->GetActionValue(Action).GetMagnitude() > UE_SMALL_NUMBER);
 		}
 	}
 	UClass* HorrorClass = LoadClass<AHorrorCharacter>(nullptr,
-		TEXT("/Game/Variant_Horror/Blueprints/BP_HorrorCharacter.BP_HorrorCharacter_C"));
+	                                                  TEXT(
+		                                                  "/Game/Variant_Horror/Blueprints/BP_HorrorCharacter.BP_HorrorCharacter_C"));
 	if (!TestNotNull(TEXT("Actual horror Blueprint loads"), HorrorClass)) { return false; }
 	const AHorrorCharacter* HorrorDefaults = HorrorClass->GetDefaultObject<AHorrorCharacter>();
 	TestFalse(TEXT("Horror Blueprint defaults opt out"), HorrorDefaults->bEnableAdvancedMovement);
@@ -640,7 +677,7 @@ bool FFpsBlueprintInputTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsQuantumAnimationTest, "MyFps.QuantumPlayer.AnimationAndPose",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FFpsQuantumAnimationTest::RunTest(const FString& Parameters)
 {
@@ -652,49 +689,58 @@ bool FFpsQuantumAnimationTest::RunTest(const FString& Parameters)
 	USkeletalMeshComponent* Follower = Character->GetFirstPersonMesh();
 	UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
 	USkeletalMesh* BodyAsset = LoadObject<USkeletalMesh>(nullptr,
-		TEXT("/Game/QuantumCharacter/Mesh/SKM_QuantumCharacter.SKM_QuantumCharacter"));
+	                                                     TEXT(
+		                                                     "/Game/QuantumCharacter/Mesh/SKM_QuantumCharacter.SKM_QuantumCharacter"));
 	USkeletalMesh* FollowerAsset = LoadObject<USkeletalMesh>(nullptr,
-		TEXT("/Game/QuantumCharacter/Mesh/SKM_QuantumCharacter_NoHead.SKM_QuantumCharacter_NoHead"));
+	                                                         TEXT(
+		                                                         "/Game/QuantumCharacter/Mesh/SKM_QuantumCharacter_NoHead.SKM_QuantumCharacter_NoHead"));
 	USkeleton* Skeleton = LoadObject<USkeleton>(nullptr,
-		TEXT("/Game/QuantumCharacter/Mesh/SK_Military_Character_Skeleton.SK_Military_Character_Skeleton"));
+	                                            TEXT(
+		                                            "/Game/QuantumCharacter/Mesh/SK_Military_Character_Skeleton.SK_Military_Character_Skeleton"));
 	if (!TestNotNull(TEXT("Quantum body loaded"), BodyAsset)
 		|| !TestNotNull(TEXT("Quantum no-head mesh loaded"), FollowerAsset)
 		|| !TestNotNull(TEXT("Quantum exact skeleton loaded"), Skeleton)) { return false; }
 
 	TestTrue(TEXT("Saved default Blueprint uses exact Quantum body"), Body->GetSkeletalMeshAsset() == BodyAsset);
-	TestTrue(TEXT("Saved default Blueprint uses exact no-head mesh"), Follower->GetSkeletalMeshAsset() == FollowerAsset);
+	TestTrue(
+		TEXT("Saved default Blueprint uses exact no-head mesh"), Follower->GetSkeletalMeshAsset() == FollowerAsset);
 	TestTrue(TEXT("Both loaded meshes have the exact imported skeleton"),
-		BodyAsset->GetSkeleton() == Skeleton && FollowerAsset->GetSkeleton() == Skeleton);
+	         BodyAsset->GetSkeleton() == Skeleton && FollowerAsset->GetSkeleton() == Skeleton);
 	TestTrue(TEXT("Saved body mode instantiates a native class, not hardcoded single-node idle"),
-		Body->GetAnimationMode() == EAnimationMode::AnimationBlueprint);
+	         Body->GetAnimationMode() == EAnimationMode::AnimationBlueprint);
 	TestTrue(TEXT("Saved body AnimClass is Quantum native locomotion"),
-		Body->GetAnimClass() == UQuantumLocomotionAnimInstance::StaticClass());
+	         Body->GetAnimClass() == UQuantumLocomotionAnimInstance::StaticClass());
 	TestTrue(TEXT("Saved follower takes the world body's pose"), Follower->LeaderPoseComponent.Get() == Body);
 	TestFalse(TEXT("Follower does not independently tick its pose"), Follower->ShouldTickPose());
 	TestTrue(TEXT("Saved follower has no independent AnimClass/instance"),
-		!Follower->GetAnimClass() && !Follower->GetAnimInstance() && !Follower->GetPostProcessInstance());
+	         !Follower->GetAnimClass() && !Follower->GetAnimInstance() && !Follower->GetPostProcessInstance());
 	TestTrue(TEXT("Saved follower uses Custom mode without a single-node evaluator"),
-		Follower->GetAnimationMode() == EAnimationMode::AnimationCustomMode);
+	         Follower->GetAnimationMode() == EAnimationMode::AnimationCustomMode);
 	TestTrue(TEXT("Body refreshes bones even when owner cannot see it"),
-		Body->VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones);
+	         Body->VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones);
 	TestTrue(TEXT("Body remains owner-no-see"), Body->bOwnerNoSee);
 	TestTrue(TEXT("No-head mesh remains first-person only"),
-		Follower->bOnlyOwnerSee && Follower->FirstPersonPrimitiveType == EFirstPersonPrimitiveType::FirstPerson);
+	         Follower->bOnlyOwnerSee && Follower->FirstPersonPrimitiveType == EFirstPersonPrimitiveType::FirstPerson);
 	TestTrue(TEXT("First-person follower remains noncolliding"),
-		Follower->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+	         Follower->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
 	UQuantumLocomotionAnimInstance* Anim = Cast<UQuantumLocomotionAnimInstance>(Body->GetAnimInstance());
-	if (!TestNotNull(TEXT("Integrated Blueprint actually instantiated Quantum locomotion; assign after full build"), Anim)
+	if (!TestNotNull(
+			TEXT("Integrated Blueprint actually instantiated Quantum locomotion; assign after full build"), Anim)
 		|| Body->GetSkeletalMeshAsset() != BodyAsset || Follower->GetSkeletalMeshAsset() != FollowerAsset
 		|| Follower->LeaderPoseComponent.Get() != Body) { return false; }
 
-	const TCHAR* ClipNames[] = { TEXT("A_MM_Idle"), TEXT("A_MM_Walk_Fwd"), TEXT("A_MM_Run_Fwd"),
-		TEXT("A_MM_Jump"), TEXT("A_MM_Fall_Loop"), TEXT("A_MM_Land") };
-	UAnimSequence* Clips[] = { Anim->IdleAnimation.Get(), Anim->WalkAnimation.Get(), Anim->RunAnimation.Get(),
-		Anim->JumpAnimation.Get(), Anim->FallAnimation.Get(), Anim->LandAnimation.Get() };
+	const TCHAR* ClipNames[] = {
+		TEXT("A_MM_Idle"), TEXT("A_MM_Walk_Fwd"), TEXT("A_MM_Run_Fwd"),
+		TEXT("A_MM_Jump"), TEXT("A_MM_Fall_Loop"), TEXT("A_MM_Land")
+	};
+	UAnimSequence* Clips[] = {
+		Anim->IdleAnimation.Get(), Anim->WalkAnimation.Get(), Anim->RunAnimation.Get(),
+		Anim->JumpAnimation.Get(), Anim->FallAnimation.Get(), Anim->LandAnimation.Get()
+	};
 	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Clips); ++Index)
 	{
 		const FString Path = FString::Printf(TEXT("/Game/QuantumCharacter/Demo/Animations/%s.%s"),
-			ClipNames[Index], ClipNames[Index]);
+		                                     ClipNames[Index], ClipNames[Index]);
 		UAnimSequence* LoadedClip = LoadObject<UAnimSequence>(nullptr, *Path);
 		if (!TestNotNull(FString::Printf(TEXT("%s loaded"), ClipNames[Index]), LoadedClip)
 			|| !TestTrue(TEXT("Native clip default is the requested imported asset"), Clips[Index] == LoadedClip))
@@ -702,11 +748,12 @@ bool FFpsQuantumAnimationTest::RunTest(const FString& Parameters)
 			return false;
 		}
 		if (!TestTrue(TEXT("Loaded animation has exact mesh skeleton (no compatibility overrides)"),
-			LoadedClip->GetSkeleton() == Skeleton)
+		              LoadedClip->GetSkeleton() == Skeleton)
 			|| !TestTrue(TEXT("Clip is non-additive and has playable duration"),
-				!LoadedClip->IsValidAdditive() && LoadedClip->GetPlayLength() > 0.0f)) { return false; }
+			             !LoadedClip->IsValidAdditive() && LoadedClip->GetPlayLength() > 0.0f)) { return false; }
 	}
-	TestTrue(TEXT("Animation cannot drive capsule root motion"), Anim->RootMotionMode == ERootMotionMode::IgnoreRootMotion);
+	TestTrue(
+		TEXT("Animation cannot drive capsule root motion"), Anim->RootMotionMode == ERootMotionMode::IgnoreRootMotion);
 	const FTransform OriginalMeshTransform = Body->GetRelativeTransform();
 	const FVector StationaryLocation = Character->GetActorLocation();
 
@@ -726,12 +773,14 @@ bool FFpsQuantumAnimationTest::RunTest(const FString& Parameters)
 	Fixture.TickQuantumPose(1.0f / 120);
 	TestTrue(TEXT("Grounded stationary selects idle"), Anim->GetAnimationAsset() == Anim->IdleAnimation);
 	Fixture.QuantumStep(0.1f);
-	TestTrue(TEXT("Idle root motion does not displace capsule"), Character->GetActorLocation().Equals(StationaryLocation, 0.1f));
+	TestTrue(
+		TEXT("Idle root motion does not displace capsule"),
+		Character->GetActorLocation().Equals(StationaryLocation, 0.1f));
 
 	auto CheckPoseAndCamera = [this, &Fixture, Character, Body, Follower, BodyAsset]()
 	{
 		TestTrue(TEXT("Loaded skeleton retains the camera head bone"),
-			Body->GetBoneIndex(TEXT("head")) != INDEX_NONE && Follower->GetBoneIndex(TEXT("head")) != INDEX_NONE);
+		         Body->GetBoneIndex(TEXT("head")) != INDEX_NONE && Follower->GetBoneIndex(TEXT("head")) != INDEX_NONE);
 		const FTransform BodyHead = Body->GetSocketTransform(TEXT("head"), RTS_Component);
 		const FTransform FollowerHead = Follower->GetSocketTransform(TEXT("head"), RTS_Component);
 		TestTrue(TEXT("No-head follower reads evaluated leader head pose"), BodyHead.Equals(FollowerHead, 0.01f));
@@ -739,25 +788,27 @@ bool FFpsQuantumAnimationTest::RunTest(const FString& Parameters)
 		if (TestTrue(TEXT("Body has evaluated local bones"), !LocalBones.IsEmpty()))
 		{
 			TestTrue(TEXT("Evaluated root stays at mesh reference origin"),
-				LocalBones[0].Equals(BodyAsset->GetRefSkeleton().GetRefBonePose()[0], 0.001f));
+			         LocalBones[0].Equals(BodyAsset->GetRefSkeleton().GetRefBonePose()[0], 0.001f));
 		}
 		UCameraComponent* Camera = Character->GetFirstPersonCameraComponent();
 		TestTrue(TEXT("Original camera still attaches to follower head socket"),
-			Camera->GetAttachParent() == Follower && Camera->GetAttachSocketName() == TEXT("head"));
+		         Camera->GetAttachParent() == Follower && Camera->GetAttachSocketName() == TEXT("head"));
 		FMinimalViewInfo View;
 		Fixture.CalcCamera(1.0f, View);
-		const FVector ExpectedView = Follower->GetSocketTransform(TEXT("head")).TransformPosition(Camera->GetRelativeLocation());
+		const FVector ExpectedView = Follower->GetSocketTransform(TEXT("head")).TransformPosition(
+			Camera->GetRelativeLocation());
 		TestTrue(TEXT("CalcCamera consumes the evaluated socket pose"), View.Location.Equals(ExpectedView, 0.1f));
 		TestTrue(TEXT("Camera is finite and at meaningful standing head height"),
-			!View.Location.ContainsNaN() && View.Location.Z > Fixture.BaseZ() + 50.0f
-			&& View.Location.Z < Fixture.BaseZ() + 250.0f
-			&& FVector::Dist2D(View.Location, Character->GetActorLocation()) < 120.0f);
+		         !View.Location.ContainsNaN() && View.Location.Z > Fixture.BaseZ() + 50.0f
+		         && View.Location.Z < Fixture.BaseZ() + 250.0f
+		         && FVector::Dist2D(View.Location, Character->GetActorLocation()) < 120.0f);
 	};
 	CheckPoseAndCamera();
 
 	Character->SetWalking(true);
 	Fixture.QuantumStep(1.0f, true);
-	TestTrue(TEXT("Native walking still reaches 220 cm/s"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 220.0f, 2.0f));
+	TestTrue(TEXT("Native walking still reaches 220 cm/s"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 220.0f,
+		         2.0f));
 	TestTrue(TEXT("Walking selects compatible walk clip"), Anim->GetAnimationAsset() == Anim->WalkAnimation);
 	TestTrue(TEXT("Walk playback matches movement speed"), FMath::IsNearlyEqual(Anim->GetPlayRate(), 1.0f, 0.02f));
 	const float WalkTime = Anim->GetCurrentTime();
@@ -765,7 +816,7 @@ bool FFpsQuantumAnimationTest::RunTest(const FString& Parameters)
 	Fixture.QuantumStep(0.1f, true);
 	const float ExpectedWalkTime = FMath::Fmod(WalkTime + 0.1f, Anim->WalkAnimation->GetPlayLength());
 	TestTrue(TEXT("Same walk clip advances continuously without restarting"),
-		FMath::IsNearlyEqual(Anim->GetCurrentTime(), ExpectedWalkTime, 0.002f));
+	         FMath::IsNearlyEqual(Anim->GetCurrentTime(), ExpectedWalkTime, 0.002f));
 	const TArray<FTransform> LaterWalkBones = Body->GetBoneSpaceTransforms();
 	bool bPoseChanged = false;
 	for (int32 Index = 1; Index < FMath::Min(WalkBones.Num(), LaterWalkBones.Num()); ++Index)
@@ -781,47 +832,59 @@ bool FFpsQuantumAnimationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Running selects run clip"), Anim->GetAnimationAsset() == Anim->RunAnimation);
 	Character->SetTacticalSprint(true);
 	Fixture.QuantumStep(1.0f, true);
-	TestTrue(TEXT("Native sprint still reaches 900 cm/s"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 900.0f, 2.0f));
+	TestTrue(TEXT("Native sprint still reaches 900 cm/s"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 900.0f,
+		         2.0f));
 	TestTrue(TEXT("Sprint reuses run with faster playback"),
-		Anim->GetAnimationAsset() == Anim->RunAnimation && FMath::IsNearlyEqual(Anim->GetPlayRate(), 1.5f, 0.02f));
+	         Anim->GetAnimationAsset() == Anim->RunAnimation && FMath::IsNearlyEqual(Anim->GetPlayRate(), 1.5f, 0.02f));
 	const float SprintTime = Anim->GetCurrentTime();
 	Fixture.QuantumStep(0.05f, true);
 	TestTrue(TEXT("Same run clip also advances across sprint updates without resetting"),
-		FMath::IsNearlyEqual(Anim->GetCurrentTime(),
-			FMath::Fmod(SprintTime + 0.075f, Anim->RunAnimation->GetPlayLength()), 0.002f));
+	         FMath::IsNearlyEqual(Anim->GetCurrentTime(),
+	                              FMath::Fmod(SprintTime + 0.075f, Anim->RunAnimation->GetPlayLength()), 0.002f));
 	Character->SetTacticalSprint(false);
 	Fixture.QuantumStep(0.5f);
 
 	Fixture.Jump(true);
 	Fixture.QuantumStep(1.0f / 120);
-	TestTrue(TEXT("Native jump remains rising"), Movement->IsFalling() && Movement->Velocity.Z > 0.0f && Character->JumpCurrentCount == 1);
-	TestTrue(TEXT("Rising selects nonlooping jump"), Anim->GetAnimationAsset() == Anim->JumpAnimation && !Anim->IsLooping());
+	TestTrue(
+		TEXT("Native jump remains rising"),
+		Movement->IsFalling() && Movement->Velocity.Z > 0.0f && Character->JumpCurrentCount == 1);
+	TestTrue(
+		TEXT("Rising selects nonlooping jump"), Anim->GetAnimationAsset() == Anim->JumpAnimation && !Anim->IsLooping());
 	Fixture.Jump(false);
 	const float JumpTime = Anim->GetCurrentTime();
 	Fixture.QuantumStep(0.05f);
 	TestTrue(TEXT("Repeated rising updates do not reset jump playback"),
-		FMath::IsNearlyEqual(Anim->GetCurrentTime(), FMath::Min(JumpTime + 0.05f, Anim->JumpAnimation->GetPlayLength()), 0.002f));
+	         FMath::IsNearlyEqual(Anim->GetCurrentTime(),
+	                              FMath::Min(JumpTime + 0.05f, Anim->JumpAnimation->GetPlayLength()), 0.002f));
 	for (int32 Frame = 0; Frame < 120 && Movement->Velocity.Z > 0.0f; ++Frame) { Fixture.QuantumStep(1.0f / 120); }
 	TestTrue(TEXT("Descending selects looping fall"), Movement->IsFalling()
-		&& Anim->GetAnimationAsset() == Anim->FallAnimation && Anim->IsLooping());
+	         && Anim->GetAnimationAsset() == Anim->FallAnimation && Anim->IsLooping());
 	for (int32 Frame = 0; Frame < 240 && Movement->IsFalling(); ++Frame) { Fixture.QuantumStep(1.0f / 120); }
-	TestTrue(TEXT("Native landing resets jump count"), Movement->IsMovingOnGround() && Character->JumpCurrentCount == 0);
-	TestTrue(TEXT("Air-to-ground transition selects nonlooping land"), Anim->GetAnimationAsset() == Anim->LandAnimation && !Anim->IsLooping());
+	TestTrue(
+		TEXT("Native landing resets jump count"), Movement->IsMovingOnGround() && Character->JumpCurrentCount == 0);
+	TestTrue(
+		TEXT("Air-to-ground transition selects nonlooping land"),
+		Anim->GetAnimationAsset() == Anim->LandAnimation && !Anim->IsLooping());
 	const float LandTime = Anim->GetCurrentTime();
 	Fixture.QuantumStep(FMath::Min(0.03f, Anim->LandAnimation->GetPlayLength() * 0.1f));
 	TestTrue(TEXT("Landing continues instead of restarting"), Anim->GetCurrentTime() > LandTime);
 	Fixture.QuantumStep(0.3f, true);
-	TestTrue(TEXT("Brief landing returns to live locomotion"), Anim->GetAnimationAsset() == Anim->WalkAnimation || Anim->GetAnimationAsset() == Anim->RunAnimation);
+	TestTrue(
+		TEXT("Brief landing returns to live locomotion"),
+		Anim->GetAnimationAsset() == Anim->WalkAnimation || Anim->GetAnimationAsset() == Anim->RunAnimation);
 	Fixture.QuantumStep(1.0f);
 	TestTrue(TEXT("Stopping returns to idle"), Anim->GetAnimationAsset() == Anim->IdleAnimation);
-	TestTrue(TEXT("Animation preserves user's mesh transform"), Body->GetRelativeTransform().Equals(OriginalMeshTransform, 0.001f));
+	TestTrue(
+		TEXT("Animation preserves user's mesh transform"),
+		Body->GetRelativeTransform().Equals(OriginalMeshTransform, 0.001f));
 	TestFalse(TEXT("No animation root motion accumulated"), Anim->ConsumeExtractedRootMotion(1.0f).bHasRootMotion);
 	CheckPoseAndCamera();
 	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsWeaponLoadoutTest, "MyFps.Weapons.LoadoutInputAndRefire",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 {
@@ -829,14 +892,17 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 	FMovementWorld Fixture;
 	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
 	AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
-	if (!TestNotNull(TEXT("Default BP must be reparented to ArmedFpsCharacter after full build"), Character)) { return false; }
+	if (!TestNotNull(TEXT("Default BP must be reparented to ArmedFpsCharacter after full build"), Character))
+	{
+		return false;
+	}
 	FShotRecorder Recorder(Fixture.World);
 	Fixture.RebuildInputMappings();
 	Fixture.TickQuantumPose(1.0f / 120);
 	TestEqual(TEXT("Exactly three startup weapons"), Character->GetOwnedWeaponCount(), 3);
 	TestEqual(TEXT("Default pistol slot"), Character->GetCurrentWeaponSlot(), 0);
-	const TCHAR* Names[] = { TEXT("Pistol"), TEXT("Rifle"), TEXT("GrenadeLauncher") };
-	const FKey Keys[] = { EKeys::One, EKeys::Two, EKeys::Three };
+	const TCHAR* Names[] = {TEXT("Pistol"), TEXT("Rifle"), TEXT("GrenadeLauncher")};
+	const FKey Keys[] = {EKeys::One, EKeys::Two, EKeys::Three};
 	const TSubclassOf<UAnimInstance> BodyAnimClass = Character->GetMesh()->GetAnimClass();
 	const FTransform BodyTransform = Character->GetMesh()->GetRelativeTransform();
 	const FTransform CameraTransform = Character->GetFirstPersonCameraComponent()->GetRelativeTransform();
@@ -845,10 +911,14 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 		AShooterWeapon* Weapon = Character->GetWeaponInSlot(Slot);
 		if (!TestNotNull(TEXT("Startup slot has a live weapon"), Weapon)) { return false; }
 		const FString Path = FString::Printf(
-			TEXT("/Game/Variant_Shooter/Blueprints/Pickups/Weapons/BP_ShooterWeapon_%s.BP_ShooterWeapon_%s_C"), Names[Slot], Names[Slot]);
+			TEXT("/Game/Variant_Shooter/Blueprints/Pickups/Weapons/BP_ShooterWeapon_%s.BP_ShooterWeapon_%s_C"),
+			Names[Slot], Names[Slot]);
 		UClass* ExpectedClass = LoadClass<AShooterWeapon>(nullptr, *Path);
-		TestTrue(TEXT("Slot uses the exact library weapon class"), ExpectedClass && Weapon->GetClass() == ExpectedClass);
-		TestTrue(TEXT("Weapon owner and instigator are the player"), Weapon->GetOwner() == Character && Weapon->GetInstigator() == Character);
+		TestTrue(
+			TEXT("Slot uses the exact library weapon class"), ExpectedClass && Weapon->GetClass() == ExpectedClass);
+		TestTrue(
+			TEXT("Weapon owner and instigator are the player"),
+			Weapon->GetOwner() == Character && Weapon->GetInstigator() == Character);
 		TestTrue(TEXT("Startup infinite ammo policy"), Weapon->HasInfiniteAmmo());
 		TestEqual(TEXT("Only rifle is full-auto"), Weapon->IsFullAuto(), Slot == 1);
 		Character->AddWeaponClass(Character->StartingWeaponClasses[Slot]);
@@ -860,48 +930,65 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 			AShooterWeapon* Other = Character->GetWeaponInSlot(OtherSlot);
 			if (!Other) { return false; }
 			TestEqual(TEXT("Only equipped actor is active"), Other->IsWeaponActive(), OtherSlot == Slot);
-			TestEqual(TEXT("Reparented FP mesh visibility switches"), Other->GetFirstPersonMesh()->IsVisible(), OtherSlot == Slot);
-			TestEqual(TEXT("Reparented TP mesh visibility switches"), Other->GetThirdPersonMesh()->IsVisible(), OtherSlot == Slot);
-			TestEqual(TEXT("FP hidden-in-game flag switches"), static_cast<bool>(Other->GetFirstPersonMesh()->bHiddenInGame), OtherSlot != Slot);
-			TestEqual(TEXT("TP hidden-in-game flag switches"), static_cast<bool>(Other->GetThirdPersonMesh()->bHiddenInGame), OtherSlot != Slot);
+			TestEqual(TEXT("Reparented FP mesh visibility switches"), Other->GetFirstPersonMesh()->IsVisible(),
+			          OtherSlot == Slot);
+			TestEqual(TEXT("Reparented TP mesh visibility switches"), Other->GetThirdPersonMesh()->IsVisible(),
+			          OtherSlot == Slot);
+			TestEqual(
+				TEXT("FP hidden-in-game flag switches"), static_cast<bool>(Other->GetFirstPersonMesh()->bHiddenInGame),
+				OtherSlot != Slot);
+			TestEqual(
+				TEXT("TP hidden-in-game flag switches"), static_cast<bool>(Other->GetThirdPersonMesh()->bHiddenInGame),
+				OtherSlot != Slot);
 		}
 		TestTrue(TEXT("FP weapon is attached to Quantum's animated grip socket"),
-			Weapon->GetFirstPersonMesh()->GetAttachParent() == Character->GetFirstPersonMesh()
-			&& Weapon->GetFirstPersonMesh()->GetAttachSocketName() == TEXT("Weapon"));
+		         Weapon->GetFirstPersonMesh()->GetAttachParent() == Character->GetFirstPersonMesh()
+		         && Weapon->GetFirstPersonMesh()->GetAttachSocketName() == TEXT("Weapon"));
 		TestTrue(TEXT("TP weapon is attached to configured body hand"),
-			Weapon->GetThirdPersonMesh()->GetAttachParent() == Character->GetMesh()
-			&& Weapon->GetThirdPersonMesh()->GetAttachSocketName() == TEXT("hand_r"));
+		         Weapon->GetThirdPersonMesh()->GetAttachParent() == Character->GetMesh()
+		         && Weapon->GetThirdPersonMesh()->GetAttachSocketName() == TEXT("hand_r"));
 		TestTrue(TEXT("Switch preserves Quantum native AnimClass"),
-			BodyAnimClass == UQuantumLocomotionAnimInstance::StaticClass() && Character->GetMesh()->GetAnimClass() == BodyAnimClass);
+		         BodyAnimClass == UQuantumLocomotionAnimInstance::StaticClass() && Character->GetMesh()->GetAnimClass()
+		         == BodyAnimClass);
 		TestTrue(TEXT("Switch preserves no-head Custom/leader setup"),
-			Character->GetFirstPersonMesh()->GetAnimationMode() == EAnimationMode::AnimationCustomMode
-			&& !Character->GetFirstPersonMesh()->GetAnimClass()
-			&& Character->GetFirstPersonMesh()->LeaderPoseComponent.Get() == Character->GetMesh());
+		         Character->GetFirstPersonMesh()->GetAnimationMode() == EAnimationMode::AnimationCustomMode
+		         && !Character->GetFirstPersonMesh()->GetAnimClass()
+		         && Character->GetFirstPersonMesh()->LeaderPoseComponent.Get() == Character->GetMesh());
 		TestTrue(TEXT("Switch does not move player camera/body"),
-			CameraTransform.Equals(Character->GetFirstPersonCameraComponent()->GetRelativeTransform(), 0.001f)
-			&& BodyTransform.Equals(Character->GetMesh()->GetRelativeTransform(), 0.001f));
+		         CameraTransform.Equals(Character->GetFirstPersonCameraComponent()->GetRelativeTransform(), 0.001f)
+		         && BodyTransform.Equals(Character->GetMesh()->GetRelativeTransform(), 0.001f));
 	}
 	TestEqual(TEXT("Repeated grants never duplicate startup inventory"), Character->GetOwnedWeaponCount(), 3);
 	Fixture.Key(EKeys::One, true);
 	Fixture.Key(EKeys::One, false);
 	AShooterWeapon* Pistol = Character->GetEquippedWeapon();
 	if (!Pistol) { return false; }
-	const FNameProperty* MuzzleProperty = FindFProperty<FNameProperty>(AShooterWeapon::StaticClass(), TEXT("MuzzleSocketName"));
-	const FFloatProperty* OffsetProperty = FindFProperty<FFloatProperty>(AShooterWeapon::StaticClass(), TEXT("MuzzleOffset"));
+	const FNameProperty* MuzzleProperty = FindFProperty<FNameProperty>(AShooterWeapon::StaticClass(),
+	                                                                   TEXT("MuzzleSocketName"));
+	const FFloatProperty* OffsetProperty = FindFProperty<FFloatProperty>(
+		AShooterWeapon::StaticClass(), TEXT("MuzzleOffset"));
 	if (!MuzzleProperty || !OffsetProperty) { return false; }
 	const FName MuzzleSocket = MuzzleProperty->GetPropertyValue_InContainer(Pistol);
-	TestTrue(TEXT("Library pistol has a real muzzle socket"), Pistol->GetFirstPersonMesh()->DoesSocketExist(MuzzleSocket));
+	TestTrue(
+		TEXT("Library pistol has a real muzzle socket"), Pistol->GetFirstPersonMesh()->DoesSocketExist(MuzzleSocket));
 	const FVector Muzzle = Pistol->GetFirstPersonMesh()->GetSocketLocation(MuzzleSocket);
 	const FVector AimTarget = Character->GetWeaponTargetLocation();
 	const FVector AimDirection = (AimTarget - Muzzle).GetSafeNormal();
 	const FVector ExpectedSpawn = Muzzle + AimDirection * OffsetProperty->GetPropertyValue_InContainer(Pistol);
 	const FVector ViewOrigin = Character->GetFirstPersonCameraComponent()->GetComponentLocation();
-	TestTrue(TEXT("No fixture game time has advanced before first press"), Fixture.World->GetTimeSeconds() < Pistol->GetRefireRate());
+	TestTrue(
+		TEXT("No fixture game time has advanced before first press"),
+		Fixture.World->GetTimeSeconds() < Pistol->GetRefireRate());
 	Fixture.Key(EKeys::LeftMouseButton, true);
-	if (!TestEqual(TEXT("Immediate first press actually spawns a projectile"), Recorder.Shots.Num(), 1)) { return false; }
+	if (!TestEqual(TEXT("Immediate first press actually spawns a projectile"), Recorder.Shots.Num(), 1))
+	{
+		return false;
+	}
 	AShooterProjectile* FirstProjectile = Recorder.Shots[0].Projectile.Get();
 	if (!TestNotNull(TEXT("Spawned library projectile is live"), FirstProjectile)) { return false; }
-	TestTrue(TEXT("Projectile is owned/instigated by player"), FirstProjectile->GetOwner() == Character && FirstProjectile->GetInstigator() == Character);
+	TestTrue(
+		TEXT("Projectile is owned/instigated by player"),
+		FirstProjectile->GetOwner() == Character && FirstProjectile->GetInstigator() == Character);
 	const USphereComponent* FirstCollision = FirstProjectile->FindComponentByClass<USphereComponent>();
 	if (!TestNotNull(TEXT("Library bullet collision sphere"), FirstCollision)) { return false; }
 	// A low animated hand can put the muzzle path through the fixture floor.
@@ -912,17 +999,23 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 	MuzzleQuery.AddIgnoredActor(FirstProjectile);
 	FHitResult MuzzleObstruction;
 	const bool bMuzzleBlocked = Fixture.World->SweepSingleByChannel(MuzzleObstruction, ViewOrigin, ExpectedSpawn,
-		FQuat::Identity, FirstCollision->GetCollisionObjectType(),
-		FCollisionShape::MakeSphere(FirstCollision->GetUnscaledSphereRadius()), MuzzleQuery,
-		FCollisionResponseParams(FirstCollision->GetCollisionResponseToChannels()));
+	                                                                FQuat::Identity,
+	                                                                FirstCollision->GetCollisionObjectType(),
+	                                                                FCollisionShape::MakeSphere(
+		                                                                FirstCollision->GetUnscaledSphereRadius()),
+	                                                                MuzzleQuery,
+	                                                                FCollisionResponseParams(
+		                                                                FirstCollision->
+		                                                                GetCollisionResponseToChannels()));
 	TestFalse(TEXT("Standing camera has projectile sphere clearance"), MuzzleObstruction.bStartPenetrating);
 	const FVector SafeSpawn = bMuzzleBlocked ? ViewOrigin : ExpectedSpawn;
 	TestTrue(TEXT("Projectile uses animated muzzle unless the actual sphere path is obstructed"),
-		Recorder.Shots[0].SpawnTransform.GetLocation().Equals(SafeSpawn, 0.1f));
+	         Recorder.Shots[0].SpawnTransform.GetLocation().Equals(SafeSpawn, 0.1f));
 	TestTrue(TEXT("Projectile points toward camera aim"),
-		FVector::DotProduct(Recorder.Shots[0].SpawnTransform.GetRotation().GetForwardVector(),
-			(AimTarget - SafeSpawn).GetSafeNormal()) > 0.98f);
-	TestTrue(TEXT("Projectile ignores shooter during movement"), FirstCollision->GetMoveIgnoreActors().Contains(Character));
+	         FVector::DotProduct(Recorder.Shots[0].SpawnTransform.GetRotation().GetForwardVector(),
+	                             (AimTarget - SafeSpawn).GetSafeNormal()) > 0.98f);
+	TestTrue(
+		TEXT("Projectile ignores shooter during movement"), FirstCollision->GetMoveIgnoreActors().Contains(Character));
 	// Aim subsequent refire tests up and away from the fixture's player, avoiding
 	// self-damage from library grenade settings without altering those settings.
 	Fixture.Controller->SetControlRotation(FRotator(45, 0, 0));
@@ -955,7 +1048,8 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 			Fixture.Key(EKeys::LeftMouseButton, true);
 			TestEqual(TEXT("Semi release/repress after cooldown fires"), Recorder.Shots.Num(), ShotCount + 1);
 		}
-		TestEqual(TEXT("Semi infinite count survives more than a magazine"), Weapon->GetBulletCount(), Weapon->GetMagazineSize());
+		TestEqual(TEXT("Semi infinite count survives more than a magazine"), Weapon->GetBulletCount(),
+		          Weapon->GetMagazineSize());
 	}
 	Fixture.Key(EKeys::LeftMouseButton, false);
 	Fixture.Key(EKeys::Two, true);
@@ -967,12 +1061,14 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Rifle starts immediately"), Recorder.Shots.Num(), BeforeAuto + 1);
 	Character->DoStartFiring();
 	Fixture.WeaponStep(RifleRate * (Rifle->GetMagazineSize() + 3) + 0.05f);
-	TestTrue(TEXT("Held rifle actually fires beyond a magazine"), Recorder.Shots.Num() - BeforeAuto > Rifle->GetMagazineSize());
+	TestTrue(
+		TEXT("Held rifle actually fires beyond a magazine"),
+		Recorder.Shots.Num() - BeforeAuto > Rifle->GetMagazineSize());
 	TestEqual(TEXT("Rifle infinite ammo count unchanged"), Rifle->GetBulletCount(), Rifle->GetMagazineSize());
 	for (int32 Shot = BeforeAuto + 1; Shot < Recorder.Shots.Num(); ++Shot)
 	{
 		TestTrue(TEXT("Actual auto shot times respect library refire rate"),
-			Recorder.Shots[Shot].Time - Recorder.Shots[Shot - 1].Time >= RifleRate - 0.0001);
+		         Recorder.Shots[Shot].Time - Recorder.Shots[Shot - 1].Time >= RifleRate - 0.0001);
 	}
 	Fixture.Key(EKeys::LeftMouseButton, false);
 	const int32 AfterRelease = Recorder.Shots.Num();
@@ -996,12 +1092,12 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 	Fixture.Key(EKeys::LeftMouseButton, true);
 	Fixture.Key(EKeys::LeftMouseButton, false);
 	TestEqual(TEXT("Opt-out preserves template finite consumption/auto-refill"),
-		Rifle->GetBulletCount(), FiniteBefore > 1 ? FiniteBefore - 1 : Rifle->GetMagazineSize());
+	          Rifle->GetBulletCount(), FiniteBefore > 1 ? FiniteBefore - 1 : Rifle->GetMagazineSize());
 	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsAnimatedHandWeaponTest, "MyFps.Weapons.AnimatedHandAttachment",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FFpsAnimatedHandWeaponTest::RunTest(const FString& Parameters)
 {
@@ -1016,40 +1112,46 @@ bool FFpsAnimatedHandWeaponTest::RunTest(const FString& Parameters)
 	UQuantumLocomotionAnimInstance* Anim = Cast<UQuantumLocomotionAnimInstance>(Body->GetAnimInstance());
 	if (!TestNotNull(TEXT("Actual Quantum animation evaluator"), Anim)
 		|| !TestTrue(TEXT("Quantum meshes provide the authored Weapon socket"),
-			Body->DoesSocketExist(TEXT("Weapon")) && Follower->DoesSocketExist(TEXT("Weapon")))
-		|| !TestEqual(TEXT("Three saved slot presentations"), Character->WeaponSlotPresentation.Num(), 3)) { return false; }
+		             Body->DoesSocketExist(TEXT("Weapon")) && Follower->DoesSocketExist(TEXT("Weapon")))
+		|| !TestEqual(TEXT("Three saved slot presentations"), Character->WeaponSlotPresentation.Num(), 3))
+	{
+		return false;
+	}
 	const FTransform BodyRelative = Body->GetRelativeTransform();
 	const FVector CameraRelativeLocation = Camera->GetRelativeLocation();
 	Fixture.RebuildInputMappings();
 	Fixture.TickQuantumPose(1.0f / 120);
 	FShotRecorder Recorder(Fixture.World);
-	const FKey Keys[] = { EKeys::One, EKeys::Two, EKeys::Three };
+	const FKey Keys[] = {EKeys::One, EKeys::Two, EKeys::Three};
 	for (int32 Slot = 0; Slot < 3; ++Slot)
 	{
 		Fixture.Key(Keys[Slot], true);
 		Fixture.Key(Keys[Slot], false);
 		AShooterWeapon* Weapon = Character->GetEquippedWeapon();
 		if (!TestNotNull(TEXT("Number key equips a real library gun"), Weapon)
-			|| !TestEqual(TEXT("Number key keeps fixed slot order"), Character->GetCurrentWeaponSlot(), Slot)) { return false; }
+			|| !TestEqual(TEXT("Number key keeps fixed slot order"), Character->GetCurrentWeaponSlot(), Slot))
+		{
+			return false;
+		}
 		USkeletalMeshComponent* Gun = Weapon->GetFirstPersonMesh();
 		FArmedWeaponPresentation& Presentation = Character->WeaponSlotPresentation[Slot];
 		TestTrue(TEXT("New hand offset defaults to identity despite saved camera offsets"),
-			Presentation.FirstPersonHandTransform.Equals(FTransform::Identity, 0.001f));
+		         Presentation.FirstPersonHandTransform.Equals(FTransform::Identity, 0.001f));
 
 		auto CheckGrip = [this, Body, Follower, Weapon, Gun, &Presentation]()
 		{
 			TestTrue(TEXT("FP gun stays on follower Weapon socket, never camera"),
-				Gun->GetAttachParent() == Follower && Gun->GetAttachSocketName() == TEXT("Weapon"));
+			         Gun->GetAttachParent() == Follower && Gun->GetAttachSocketName() == TEXT("Weapon"));
 			const FTransform Hand = Follower->GetSocketTransform(TEXT("Weapon"));
 			TestTrue(TEXT("Follower hand reads the current evaluated body pose"),
-				Hand.Equals(Body->GetSocketTransform(TEXT("Weapon")), 0.02f));
+			         Hand.Equals(Body->GetSocketTransform(TEXT("Weapon")), 0.02f));
 			TestTrue(TEXT("Actual gun world transform follows evaluated hand plus socket-space adjustment"),
-				Gun->GetComponentTransform().Equals(Presentation.FirstPersonHandTransform * Hand, 0.02f));
+			         Gun->GetComponentTransform().Equals(Presentation.FirstPersonHandTransform * Hand, 0.02f));
 			TestTrue(TEXT("Gun's hand-relative transform is constant"),
-				Gun->GetRelativeTransform().Equals(Presentation.FirstPersonHandTransform, 0.001f));
+			         Gun->GetRelativeTransform().Equals(Presentation.FirstPersonHandTransform, 0.001f));
 			TestTrue(TEXT("TP hand_r plus grip offset matches the authored Weapon socket"),
-				Weapon->GetThirdPersonMesh()->GetComponentTransform().Equals(
-					Body->GetSocketTransform(TEXT("Weapon")), 0.02f));
+			         Weapon->GetThirdPersonMesh()->GetComponentTransform().Equals(
+				         Body->GetSocketTransform(TEXT("Weapon")), 0.02f));
 		};
 		CheckGrip();
 
@@ -1074,10 +1176,12 @@ bool FFpsAnimatedHandWeaponTest::RunTest(const FString& Parameters)
 			Character->SetWalking(bWalking);
 			Fixture.QuantumStep(0.5f, true);
 			TestTrue(TEXT("Real movement selects the imported walk/run animation"),
-				Anim->GetAnimationAsset() == (bWalking ? Anim->WalkAnimation : Anim->RunAnimation));
+			         Anim->GetAnimationAsset() == (bWalking ? Anim->WalkAnimation : Anim->RunAnimation));
 			const FTransform InitialHand = Follower->GetSocketTransform(TEXT("Weapon"), RTS_Component);
-			const FTransform InitialGun = Gun->GetComponentTransform().GetRelativeTransform(Follower->GetComponentTransform());
-			const FTransform InitialCameraGun = Gun->GetComponentTransform().GetRelativeTransform(Camera->GetComponentTransform());
+			const FTransform InitialGun = Gun->GetComponentTransform().GetRelativeTransform(
+				Follower->GetComponentTransform());
+			const FTransform InitialCameraGun = Gun->GetComponentTransform().GetRelativeTransform(
+				Camera->GetComponentTransform());
 			bool bHandMoved = false;
 			bool bGunMoved = false;
 			bool bGunMovedRelativeToCamera = false;
@@ -1091,7 +1195,9 @@ bool FFpsAnimatedHandWeaponTest::RunTest(const FString& Parameters)
 				bGunMovedRelativeToCamera |= !InitialCameraGun.Equals(
 					Gun->GetComponentTransform().GetRelativeTransform(Camera->GetComponentTransform()), 0.01f);
 			}
-			TestTrue(TEXT("Evaluated imported animation actually moves the hand, excluding capsule translation"), bHandMoved);
+			TestTrue(
+				TEXT("Evaluated imported animation actually moves the hand, excluding capsule translation"),
+				bHandMoved);
 			TestTrue(TEXT("Actual gun follows that animated motion, excluding capsule translation"), bGunMoved);
 			TestTrue(TEXT("Gun is not a static camera-space overlay"), bGunMovedRelativeToCamera);
 		}
@@ -1105,18 +1211,23 @@ bool FFpsAnimatedHandWeaponTest::RunTest(const FString& Parameters)
 		Fixture.Controller->SetControlRotation(FRotator(45, OriginalControlRotation.Yaw, 0));
 		Camera->GetCameraView(0, View); // Camera-only look, with no animation/capsule update.
 		TestTrue(TEXT("Control pitch actually changes the view"),
-			!CameraForwardBeforeLook.Equals(Camera->GetForwardVector(), 0.01f));
+		         !CameraForwardBeforeLook.Equals(Camera->GetForwardVector(), 0.01f));
 		TestTrue(TEXT("Camera-only pitch cannot carry the gun independently of the animated hand"),
-			GunBeforeLook.Equals(Gun->GetComponentTransform(), 0.001f)
-			&& HandBeforeLook.Equals(Follower->GetSocketTransform(TEXT("Weapon")), 0.001f));
+		         GunBeforeLook.Equals(Gun->GetComponentTransform(), 0.001f)
+		         && HandBeforeLook.Equals(Follower->GetSocketTransform(TEXT("Weapon")), 0.001f));
 		const FVector Target = Character->GetWeaponTargetLocation();
 		const int32 Before = Recorder.Shots.Num();
 		Fixture.Key(EKeys::LeftMouseButton, true);
 		Fixture.Key(EKeys::LeftMouseButton, false);
-		if (!TestEqual(TEXT("Each hand-attached gun still fires an actual library projectile"), Recorder.Shots.Num(), Before + 1)) { return false; }
+		if (!TestEqual(
+			TEXT("Each hand-attached gun still fires an actual library projectile"), Recorder.Shots.Num(), Before + 1))
+		{
+			return false;
+		}
 		const FTransform Shot = Recorder.Shots[Before].SpawnTransform;
 		TestTrue(TEXT("Projectile aims at camera/crosshair target, not the animated barrel direction"),
-			FVector::DotProduct(Shot.GetRotation().GetForwardVector(), (Target - Shot.GetLocation()).GetSafeNormal()) > 0.98f);
+		         FVector::DotProduct(Shot.GetRotation().GetForwardVector(),
+		                             (Target - Shot.GetLocation()).GetSafeNormal()) > 0.98f);
 		Fixture.Controller->SetControlRotation(OriginalControlRotation);
 		Camera->GetCameraView(0, View);
 		for (int32 OtherSlot = 0; OtherSlot < 3; ++OtherSlot)
@@ -1124,34 +1235,38 @@ bool FFpsAnimatedHandWeaponTest::RunTest(const FString& Parameters)
 			const AShooterWeapon* Other = Character->GetWeaponInSlot(OtherSlot);
 			if (!Other) { return false; }
 			TestTrue(TEXT("Switch/reactivation preserves owner-only FP and owner-hidden TP"),
-				Other->GetOwner() == Character && Other->GetFirstPersonMesh()->bOnlyOwnerSee
-				&& !Other->GetFirstPersonMesh()->bOwnerNoSee && Other->GetThirdPersonMesh()->bOwnerNoSee
-				&& Other->GetFirstPersonMesh()->FirstPersonPrimitiveType == EFirstPersonPrimitiveType::FirstPerson);
+			         Other->GetOwner() == Character && Other->GetFirstPersonMesh()->bOnlyOwnerSee
+			         && !Other->GetFirstPersonMesh()->bOwnerNoSee && Other->GetThirdPersonMesh()->bOwnerNoSee
+			         && Other->GetFirstPersonMesh()->FirstPersonPrimitiveType ==
+			         EFirstPersonPrimitiveType::FirstPerson);
 			TestEqual(TEXT("Only selected hand gun is visible after reactivation"),
-				Other->GetFirstPersonMesh()->IsVisible() && !Other->GetFirstPersonMesh()->bHiddenInGame, OtherSlot == Slot);
+			          Other->GetFirstPersonMesh()->IsVisible() && !Other->GetFirstPersonMesh()->bHiddenInGame,
+			          OtherSlot == Slot);
 		}
 	}
 	TestTrue(TEXT("Hand attachments preserve Quantum animation and follower ownership"),
-		Body->GetAnimClass() == UQuantumLocomotionAnimInstance::StaticClass()
-		&& Follower->LeaderPoseComponent.Get() == Body && !Follower->GetAnimClass());
+	         Body->GetAnimClass() == UQuantumLocomotionAnimInstance::StaticClass()
+	         && Follower->LeaderPoseComponent.Get() == Body && !Follower->GetAnimClass());
 	TestTrue(TEXT("Hand attachments do not alter user body or camera mount"),
-		Body->GetRelativeTransform().Equals(BodyRelative, 0.001f)
-		&& Camera->GetAttachParent() == Follower && Camera->GetAttachSocketName() == TEXT("head")
-		&& Camera->GetRelativeLocation().Equals(CameraRelativeLocation, 0.001f));
+	         Body->GetRelativeTransform().Equals(BodyRelative, 0.001f)
+	         && Camera->GetAttachParent() == Follower && Camera->GetAttachSocketName() == TEXT("head")
+	         && Camera->GetRelativeLocation().Equals(CameraRelativeLocation, 0.001f));
 	// A bad socket is an explicit error, never a camera/origin fallback; normal
 	// activation must not undo the failure's hidden visual on a later switch.
-	const FNameProperty* SocketProperty = FindFProperty<FNameProperty>(AShooterCharacter::StaticClass(), TEXT("FirstPersonWeaponSocket"));
+	const FNameProperty* SocketProperty = FindFProperty<FNameProperty>(AShooterCharacter::StaticClass(),
+	                                                                   TEXT("FirstPersonWeaponSocket"));
 	if (!TestNotNull(TEXT("Inherited socket setting remains available"), SocketProperty)) { return false; }
 	const FName OriginalSocket = SocketProperty->GetPropertyValue_InContainer(Character);
 	AShooterWeapon* Launcher = Character->GetEquippedWeapon();
 	SocketProperty->SetPropertyValue_InContainer(Character, FName(TEXT("MissingQuantumWeaponSocket")));
-	AddExpectedError(TEXT("first-person weapon socket MissingQuantumWeaponSocket"), EAutomationExpectedErrorFlags::Contains, 1);
+	AddExpectedError(
+		TEXT("first-person weapon socket MissingQuantumWeaponSocket"), EAutomationExpectedErrorFlags::Contains, 1);
 	Character->AttachWeaponMeshes(Launcher);
 	Character->SelectWeaponSlot(0);
 	Character->SelectWeaponSlot(2);
 	TestTrue(TEXT("Missing socket stays hidden through reactivation without a camera fallback"),
-		!Launcher->GetFirstPersonMesh()->IsVisible() && Launcher->GetFirstPersonMesh()->bHiddenInGame
-		&& Launcher->GetFirstPersonMesh()->GetAttachParent() == Follower);
+	         !Launcher->GetFirstPersonMesh()->IsVisible() && Launcher->GetFirstPersonMesh()->bHiddenInGame
+	         && Launcher->GetFirstPersonMesh()->GetAttachParent() == Follower);
 	SocketProperty->SetPropertyValue_InContainer(Character, OriginalSocket);
 	Character->AttachWeaponMeshes(Launcher);
 	Launcher->ActivateWeapon(TEXT("Player"));
@@ -1159,7 +1274,7 @@ bool FFpsAnimatedHandWeaponTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsHoldAimPoseTest, "MyFps.Weapons.HoldAimEvaluatedPose",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FFpsHoldAimPoseTest::RunTest(const FString& Parameters)
 {
@@ -1196,13 +1311,16 @@ bool FFpsHoldAimPoseTest::RunTest(const FString& Parameters)
 	Fixture.TickQuantumPose(0);
 	const FVector RaisedGun = Character->GetEquippedWeapon()->GetFirstPersonMesh()->GetComponentLocation();
 	AddInfo(FString::Printf(TEXT("Aim pose: base gun %s, first %s, raised %s; hand rise %.2f cm"),
-		*BaseGun.ToString(), *FirstGun.ToString(), *RaisedGun.ToString(),
-		Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation().Z - BaseHand.GetLocation().Z));
+	                        *BaseGun.ToString(), *FirstGun.ToString(), *RaisedGun.ToString(),
+	                        Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation().Z - BaseHand.
+	                        GetLocation().Z));
 	TestTrue(TEXT("Actual hand rises meaningfully, not just weapon-relative trickery"),
-		Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation().Z > BaseHand.GetLocation().Z + 25);
+	         Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation().Z > BaseHand.GetLocation().Z +
+	         25);
 	TestTrue(TEXT("Actual gun rises toward the view"), RaisedGun.Z > BaseGun.Z + 25);
 	TestTrue(TEXT("First evaluated step moves smoothly, not instantly to the final target"),
-		FVector::Dist(BaseGun, FirstGun) > 0.1 && FVector::Dist(BaseGun, FirstGun) < FVector::Dist(BaseGun, RaisedGun) * 0.5);
+	         FVector::Dist(BaseGun, FirstGun) > 0.1 && FVector::Dist(BaseGun, FirstGun) < FVector::Dist(
+		         BaseGun, RaisedGun) * 0.5);
 	const TArray<FTransform>& AimBones = Body->GetBoneSpaceTransforms();
 	bool bOnlyArmChanged = AimBones.Num() == BaseBones.Num();
 	for (int32 Index = 0; Index < BaseBones.Num() && bOnlyArmChanged; ++Index)
@@ -1213,30 +1331,36 @@ bool FFpsHoldAimPoseTest::RunTest(const FString& Parameters)
 			bOnlyArmChanged &= BaseBones[Index].Equals(AimBones[Index], 0.001f);
 		}
 	}
-	TestTrue(TEXT("At identical animation phase only the three arm bones change (no head/root/pelvis/leg changes)"), bOnlyArmChanged);
+	TestTrue(
+		TEXT("At identical animation phase only the three arm bones change (no head/root/pelvis/leg changes)"),
+		bOnlyArmChanged);
 	TestTrue(TEXT("Standing hold adds no capsule motion or velocity"),
-		Character->GetActorLocation().Equals(CapsuleLocation, 0.01f) && Movement->Velocity.IsNearlyZero(0.01f));
+	         Character->GetActorLocation().Equals(CapsuleLocation, 0.01f) && Movement->Velocity.IsNearlyZero(0.01f));
 
 	FShotRecorder Recorder(Fixture.World);
-	const FKey Keys[] = { EKeys::One, EKeys::Two, EKeys::Three };
+	const FKey Keys[] = {EKeys::One, EKeys::Two, EKeys::Three};
 	auto CheckAim = [this, Character, Follower, Camera, &Fixture]()
 	{
 		AShooterWeapon* Weapon = Character->GetEquippedWeapon();
 		USkeletalMeshComponent* Gun = Weapon->GetFirstPersonMesh();
-		const FArmedWeaponPresentation& Presentation = Character->WeaponSlotPresentation[Character->GetCurrentWeaponSlot()];
+		const FArmedWeaponPresentation& Presentation = Character->WeaponSlotPresentation[Character->
+			GetCurrentWeaponSlot()];
 		const FTransform ViewTransform(Fixture.Controller->GetControlRotation(), Camera->GetComponentLocation());
 		const FVector CameraGun = Gun->GetComponentTransform().GetRelativeTransform(ViewTransform).GetLocation();
-		const double Alignment = FVector::DotProduct(Gun->GetComponentQuat().GetAxisY(), ViewTransform.GetRotation().GetForwardVector());
+		const double Alignment = FVector::DotProduct(Gun->GetComponentQuat().GetAxisY(),
+		                                             ViewTransform.GetRotation().GetForwardVector());
 		AddInfo(FString::Printf(TEXT("Slot %d pitch %.0f: gun in view %s, barrel alignment %.4f"),
-			Character->GetCurrentWeaponSlot(), Fixture.Controller->GetControlRotation().Pitch, *CameraGun.ToString(), Alignment));
+		                        Character->GetCurrentWeaponSlot(), Fixture.Controller->GetControlRotation().Pitch,
+		                        *CameraGun.ToString(), Alignment));
 		TestTrue(TEXT("Held arm puts gun forward, right and just below view"),
-			CameraGun.X > 15 && CameraGun.X < 55 && CameraGun.Y > -2 && CameraGun.Y < 20 && CameraGun.Z > -20 && CameraGun.Z < 2);
+		         CameraGun.X > 15 && CameraGun.X < 55 && CameraGun.Y > -2 && CameraGun.Y < 20 && CameraGun.Z > -20 &&
+		         CameraGun.Z < 2);
 		TestTrue(TEXT("Actual +Y barrel aligns with view including control pitch"), Alignment > 0.97);
 		TestTrue(TEXT("Grip remains on evaluated follower Weapon socket with unchanged fine adjustment"),
-			Gun->GetAttachParent() == Follower && Gun->GetAttachSocketName() == TEXT("Weapon")
-			&& Gun->GetRelativeTransform().Equals(Presentation.FirstPersonHandTransform, 0.001f)
-			&& Gun->GetComponentTransform().Equals(
-				Presentation.FirstPersonHandTransform * Follower->GetSocketTransform(TEXT("Weapon")), 0.02f));
+		         Gun->GetAttachParent() == Follower && Gun->GetAttachSocketName() == TEXT("Weapon")
+		         && Gun->GetRelativeTransform().Equals(Presentation.FirstPersonHandTransform, 0.001f)
+		         && Gun->GetComponentTransform().Equals(
+			         Presentation.FirstPersonHandTransform * Follower->GetSocketTransform(TEXT("Weapon")), 0.02f));
 	};
 	for (int32 Slot = 0; Slot < 3; ++Slot)
 	{
@@ -1260,13 +1384,19 @@ bool FFpsHoldAimPoseTest::RunTest(const FString& Parameters)
 		const FVector BeforeShotLocation = Character->GetActorLocation();
 		Fixture.Key(EKeys::LeftMouseButton, true);
 		Fixture.Key(EKeys::LeftMouseButton, false);
-		if (!TestEqual(TEXT("Aimed library weapon fires one real projectile on press"), Recorder.Shots.Num(), BeforeShot + 1)) { return false; }
+		if (!TestEqual(
+			TEXT("Aimed library weapon fires one real projectile on press"), Recorder.Shots.Num(), BeforeShot + 1))
+		{
+			return false;
+		}
 		const FTransform Shot = Recorder.Shots.Last().SpawnTransform;
 		TestTrue(TEXT("Aimed projectile retains camera-target firing path"),
-			FVector::DotProduct(Shot.GetRotation().GetForwardVector(), (Target - Shot.GetLocation()).GetSafeNormal()) > 0.98);
+		         FVector::DotProduct(Shot.GetRotation().GetForwardVector(),
+		                             (Target - Shot.GetLocation()).GetSafeNormal()) > 0.98);
 		Fixture.WeaponStep(0.04f); // Exercise real projectile/owner collision, not just its spawn callback.
 		TestTrue(TEXT("Actually simulated aimed shot adds no capsule displacement or velocity"),
-			Character->GetActorLocation().Equals(BeforeShotLocation, 0.02f) && Movement->Velocity.IsNearlyZero(0.02f));
+		         Character->GetActorLocation().Equals(BeforeShotLocation, 0.02f) && Movement->Velocity.
+		         IsNearlyZero(0.02f));
 		// The remaining isolated animation steps do not advance projectile movement.
 		// Remove this observed shot so it cannot obstruct the next weapon's spawn sweep.
 		if (AShooterProjectile* Projectile = Recorder.Shots.Last().Projectile.Get()) { Projectile->Destroy(); }
@@ -1282,7 +1412,8 @@ bool FFpsHoldAimPoseTest::RunTest(const FString& Parameters)
 	const float WalkTime = Anim->GetCurrentTime();
 	Fixture.QuantumStep(0.1f, true);
 	TestTrue(TEXT("Underlying locomotion time and evaluated foot keep moving"),
-		Anim->GetCurrentTime() != WalkTime && !Foot.Equals(Body->GetSocketTransform(TEXT("foot_l"), RTS_Component), 0.01f));
+	         Anim->GetCurrentTime() != WalkTime && !Foot.Equals(Body->GetSocketTransform(TEXT("foot_l"), RTS_Component),
+	                                                            0.01f));
 	CheckAim();
 	Fixture.QuantumStep(0.4f);
 	Character->SetCrouchHeld(true);
@@ -1296,7 +1427,9 @@ bool FFpsHoldAimPoseTest::RunTest(const FString& Parameters)
 	Fixture.QuantumStep(0.2f);
 	Fixture.Jump(true);
 	Fixture.QuantumStep(0.1f);
-	TestTrue(TEXT("Aim allows native jump and jump locomotion"), Movement->IsFalling() && Anim->GetAnimationAsset() == Anim->JumpAnimation);
+	TestTrue(
+		TEXT("Aim allows native jump and jump locomotion"),
+		Movement->IsFalling() && Anim->GetAnimationAsset() == Anim->JumpAnimation);
 	CheckAim();
 	Fixture.Jump(false);
 	Fixture.QuantumStep(1.5f);
@@ -1304,21 +1437,22 @@ bool FFpsHoldAimPoseTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Real RMB Completed releases aim"), Character->IsAiming());
 	Fixture.TickQuantumPose(1.0f / 120);
 	TestTrue(TEXT("First release evaluation does not snap back to hip pose"),
-		FVector::Dist(Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation(), BaseHand.GetLocation()) > 20);
+	         FVector::Dist(Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation(),
+	                       BaseHand.GetLocation()) > 20);
 	Fixture.QuantumStep(0.9f);
 	Anim->SetPosition(0, false);
 	Fixture.TickQuantumPose(0);
 	TestTrue(TEXT("Released hand converges to original animation pose at identical phase"),
-		Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).Equals(BaseHand, 0.03f));
+	         Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).Equals(BaseHand, 0.03f));
 	TestTrue(TEXT("Camera/head mounting and body offsets are untouched"),
-		Body->GetRelativeTransform().Equals(BodyRelative, 0.001f)
-		&& Camera->GetRelativeLocation().Equals(CameraRelative, 0.001f)
-		&& Camera->GetAttachParent() == Follower && Camera->GetAttachSocketName() == TEXT("head"));
+	         Body->GetRelativeTransform().Equals(BodyRelative, 0.001f)
+	         && Camera->GetRelativeLocation().Equals(CameraRelative, 0.001f)
+	         && Camera->GetAttachParent() == Follower && Camera->GetAttachSocketName() == TEXT("head"));
 	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsHoldAimLifecycleTest, "MyFps.Weapons.HoldAimInputLifecycle",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FFpsHoldAimLifecycleTest::RunTest(const FString& Parameters)
 {
@@ -1327,11 +1461,13 @@ bool FFpsHoldAimLifecycleTest::RunTest(const FString& Parameters)
 	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
 	AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
 	if (!TestNotNull(TEXT("Saved armed Quantum player"), Character)) { return false; }
-	UQuantumLocomotionAnimInstance* Anim = Cast<UQuantumLocomotionAnimInstance>(Character->GetMesh()->GetAnimInstance());
+	UQuantumLocomotionAnimInstance* Anim = Cast<
+		UQuantumLocomotionAnimInstance>(Character->GetMesh()->GetAnimInstance());
 	if (!TestNotNull(TEXT("Quantum evaluator"), Anim)) { return false; }
 	Fixture.RebuildInputMappings();
 	UInputMappingContext* Context = GetWeaponContext(Character);
-	UEnhancedInputLocalPlayerSubsystem* Subsystem = Fixture.LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+	UEnhancedInputLocalPlayerSubsystem* Subsystem = Fixture.LocalPlayer->GetSubsystem<
+		UEnhancedInputLocalPlayerSubsystem>();
 	UEnhancedPlayerInput* PlayerInput = Cast<UEnhancedPlayerInput>(Fixture.Controller->PlayerInput);
 	if (!Context || !Subsystem || !PlayerInput) { return false; }
 	Fixture.TickQuantumPose(0);
@@ -1345,7 +1481,8 @@ bool FFpsHoldAimLifecycleTest::RunTest(const FString& Parameters)
 		Fixture.QuantumStep(0.7f);
 		TestTrue(TEXT("Fresh physical RMB press aims"), Character->IsAiming());
 		TestTrue(TEXT("Fresh press really raises evaluated hand"),
-			Character->GetFirstPersonMesh()->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation().Z > BaseHand.GetLocation().Z + 25);
+		         Character->GetFirstPersonMesh()->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation().Z >
+		         BaseHand.GetLocation().Z + 25);
 	};
 	auto Released = [&]()
 	{
@@ -1355,7 +1492,8 @@ bool FFpsHoldAimLifecycleTest::RunTest(const FString& Parameters)
 		Anim->SetPosition(0, false);
 		Fixture.TickQuantumPose(0);
 		TestTrue(TEXT("Lifecycle cancellation blends actual arm back to animation"),
-			Character->GetFirstPersonMesh()->GetSocketTransform(TEXT("hand_r"), RTS_Component).Equals(BaseHand, 0.03f));
+		         Character->GetFirstPersonMesh()->GetSocketTransform(TEXT("hand_r"), RTS_Component).Equals(
+			         BaseHand, 0.03f));
 	};
 	Start();
 	TestTrue(TEXT("Aim has explicit Canceled binding"), SendCanceledEvent(Character, Context, EKeys::RightMouseButton));
@@ -1386,13 +1524,15 @@ bool FFpsHoldAimLifecycleTest::RunTest(const FString& Parameters)
 	Subsystem->RemoveMappingContext(Context, Options);
 	Released();
 	Fixture.Key(EKeys::RightMouseButton, false);
-	const int32 BindingCount = CastChecked<UEnhancedInputComponent>(Character->InputComponent)->GetActionEventBindings().Num();
+	const int32 BindingCount = CastChecked<UEnhancedInputComponent>(Character->InputComponent)->GetActionEventBindings()
+		.Num();
 	Character->PawnClientRestart();
 	Fixture.RebuildInputMappings();
 	Character->PawnClientRestart();
 	Fixture.RebuildInputMappings();
 	TestEqual(TEXT("Aim restart does not duplicate bindings"),
-		CastChecked<UEnhancedInputComponent>(Character->InputComponent)->GetActionEventBindings().Num(), BindingCount);
+	          CastChecked<UEnhancedInputComponent>(Character->InputComponent)->GetActionEventBindings().Num(),
+	          BindingCount);
 	Start();
 	Fixture.Controller->UnPossess();
 	Released();
@@ -1408,7 +1548,7 @@ bool FFpsHoldAimLifecycleTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsWeaponInputLifecycleTest, "MyFps.Weapons.InputLifecycleAndCleanup",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FFpsWeaponInputLifecycleTest::RunTest(const FString& Parameters)
 {
@@ -1420,10 +1560,11 @@ bool FFpsWeaponInputLifecycleTest::RunTest(const FString& Parameters)
 	FShotRecorder Recorder(Fixture.World);
 	Fixture.RebuildInputMappings();
 	UInputMappingContext* Context = GetWeaponContext(Character);
-	UEnhancedInputLocalPlayerSubsystem* Subsystem = Fixture.LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+	UEnhancedInputLocalPlayerSubsystem* Subsystem = Fixture.LocalPlayer->GetSubsystem<
+		UEnhancedInputLocalPlayerSubsystem>();
 	UEnhancedPlayerInput* PlayerInput = Cast<UEnhancedPlayerInput>(Fixture.Controller->PlayerInput);
 	if (!TestNotNull(TEXT("Runtime weapon context"), Context) || !PlayerInput || !Subsystem) { return false; }
-	TestEqual(TEXT("Only fire, hold aim and three selection mappings added"), Context->GetMappings().Num(), 5);
+	TestEqual(TEXT("Only fire, hold aim, holster and three selection mappings added"), Context->GetMappings().Num(), 6);
 	Character->SelectWeaponSlot(1);
 	AShooterWeapon* Rifle = Character->GetEquippedWeapon();
 	if (!TestNotNull(TEXT("Rifle available"), Rifle)) { return false; }
@@ -1479,7 +1620,8 @@ bool FFpsWeaponInputLifecycleTest::RunTest(const FString& Parameters)
 	Subsystem->RemoveMappingContext(Context, Options);
 	TestFalse(TEXT("Mapping removal immediately stops weapon"), Rifle->IsFiring());
 	Stopped(TEXT("Removed context leaves no auto timer"));
-	UInputMappingContext* DefaultContext = LoadObject<UInputMappingContext>(nullptr, TEXT("/Game/Input/IMC_Default.IMC_Default"));
+	UInputMappingContext* DefaultContext = LoadObject<UInputMappingContext>(
+		nullptr, TEXT("/Game/Input/IMC_Default.IMC_Default"));
 	TestTrue(TEXT("Weapon removal preserves movement IMC"), Subsystem->HasMappingContext(DefaultContext));
 	Fixture.Key(EKeys::LeftMouseButton, false);
 	const UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(Character->InputComponent);
@@ -1517,8 +1659,276 @@ bool FFpsWeaponInputLifecycleTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsHolsterPoseTest, "MyFps.Weapons.HolsterToggleAndEvaluatedPose",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsHolsterPoseTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
+	if (!TestNotNull(TEXT("Saved armed Quantum BP"), Character)) { return false; }
+	Fixture.RebuildInputMappings();
+	Character->SelectWeaponSlot(1);
+	AShooterWeapon* Rifle = Character->GetEquippedWeapon();
+	UQuantumLocomotionAnimInstance* Anim = Cast<
+		UQuantumLocomotionAnimInstance>(Character->GetMesh()->GetAnimInstance());
+	if (!Rifle || !TestNotNull(TEXT("Actual Quantum evaluator"), Anim)) { return false; }
+	USkeletalMeshComponent* Gun = Rifle->GetFirstPersonMesh();
+	USkeletalMeshComponent* Follower = Character->GetFirstPersonMesh();
+	const FTransform Grip = Gun->GetRelativeTransform();
+	const FVector CameraRelative = Character->GetFirstPersonCameraComponent()->GetRelativeLocation();
+	const FTransform BodyRelative = Character->GetMesh()->GetRelativeTransform();
+	TArray<AShooterWeapon*> Inventory;
+	for (int32 Slot = 0; Slot < 3; ++Slot) { Inventory.Add(Character->GetWeaponInSlot(Slot)); }
+	FShotRecorder Recorder(Fixture.World);
+	auto ClearShots = [&]()
+	{
+		// Isolated pose/input steps do not move projectiles away from the muzzle.
+		for (const FRecordedShot& Shot : Recorder.Shots)
+		{
+			if (AShooterProjectile* Projectile = Shot.Projectile.Get()) { Projectile->Destroy(); }
+		}
+	};
+	Fixture.QuantumStep(0.1f);
+	Anim->SetPosition(0, false);
+	Fixture.TickQuantumPose(0);
+	const FTransform BaseHand = Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component);
+	Fixture.Key(EKeys::RightMouseButton, true);
+	Fixture.QuantumStep(0.75f);
+	const FVector RaisedHand = Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation();
+	TestTrue(TEXT("RMB actually raises the arm before holstering"), RaisedHand.Z > BaseHand.GetLocation().Z + 25);
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	if (!TestEqual(TEXT("Drawn rifle fires a real projectile"), Recorder.Shots.Num(), 1)) { return false; }
+	ClearShots();
+	Fixture.Key(EKeys::H, true);
+	TestTrue(TEXT("H holsters without losing selected rifle"), Character->IsWeaponHolstered()
+	         && Character->GetEquippedWeapon() == Rifle && Character->GetCurrentWeaponSlot() == 1);
+	TestFalse(TEXT("Holster immediately stops the active auto weapon"), Rifle->IsFiring());
+	TestFalse(TEXT("Holster cancels held aim"), Character->IsAiming());
+	Fixture.TickQuantumPose(1.0f / 120);
+	TestTrue(TEXT("Arm blends down rather than snapping on H"),
+	         Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation().Z > BaseHand.GetLocation().Z +
+	         20);
+	Fixture.WeaponStep(Rifle->GetRefireRate() * 3.2f);
+	Fixture.InputStep(0.2f);
+	TestTrue(TEXT("Holding H never repeats the toggle"), Character->IsWeaponHolstered());
+	TestEqual(TEXT("Holster cancels real future auto timer shots"), Recorder.Shots.Num(), 1);
+	for (int32 Slot = 0; Slot < 3; ++Slot)
+	{
+		AShooterWeapon* Weapon = Character->GetWeaponInSlot(Slot);
+		if (!TestNotNull(TEXT("Owned weapon retained"), Weapon)) { return false; }
+		TestTrue(TEXT("Holster never respawns inventory"), Weapon == Inventory[Slot]);
+		TestTrue(TEXT("Holstered actor and both reparented meshes are hidden and inactive"),
+		         !Weapon->IsWeaponActive() && Weapon->IsHidden()
+		         && !Weapon->GetFirstPersonMesh()->IsVisible() && Weapon->GetFirstPersonMesh()->bHiddenInGame
+		         && !Weapon->GetThirdPersonMesh()->IsVisible() && Weapon->GetThirdPersonMesh()->bHiddenInGame);
+	}
+	Character->DoStartFiring();
+	Rifle->StartFiring();
+	Character->SetAiming(true);
+	Fixture.WeaponStep(Rifle->GetRefireRate() * 2.2f);
+	TestEqual(TEXT("Neither pawn nor direct weapon firing bypasses holster"), Recorder.Shots.Num(), 1);
+	TestFalse(TEXT("Direct aim request cannot bypass holster"), Character->IsAiming());
+	Fixture.QuantumStep(0.9f);
+	Anim->SetPosition(0, false);
+	Fixture.TickQuantumPose(0);
+	TestTrue(TEXT("Holstering blends actual evaluated arm back to ordinary locomotion"),
+	         Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).Equals(BaseHand, 0.03f));
+	Fixture.Key(EKeys::H, false);
+	TestTrue(TEXT("Releasing H does not draw"), Character->IsWeaponHolstered());
+	Fixture.Key(EKeys::H, true);
+	TestTrue(TEXT("Next H press draws the same actor"), !Character->IsWeaponHolstered()
+	         && Character->GetEquippedWeapon() == Rifle && Rifle->IsWeaponActive() && !Rifle->IsHidden()
+	         && Gun->IsVisible() && !Gun->bHiddenInGame
+	         && Rifle->GetThirdPersonMesh()->IsVisible() && !Rifle->GetThirdPersonMesh()->bHiddenInGame);
+	Character->DoStartFiring();
+	Character->SetAiming(true);
+	Fixture.WeaponStep(Rifle->GetRefireRate() * 2.2f);
+	TestEqual(TEXT("Held LMB does not resume or queue a shot on H draw"), Recorder.Shots.Num(), 1);
+	TestFalse(TEXT("Held RMB does not resume aim on H draw"), Character->IsAiming());
+	Fixture.Key(EKeys::H, false);
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	Fixture.Key(EKeys::RightMouseButton, false);
+	Fixture.Key(EKeys::RightMouseButton, true);
+	Fixture.QuantumStep(0.75f);
+	TestTrue(TEXT("Fresh RMB after draw raises actual hand again"), Character->IsAiming()
+	         && Follower->GetSocketTransform(TEXT("hand_r"), RTS_Component).GetLocation().Z > BaseHand.GetLocation().Z +
+	         25);
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	TestEqual(TEXT("Fresh LMB after draw spawns a real projectile"), Recorder.Shots.Num(), 2);
+	ClearShots();
+	TestTrue(TEXT("Drawn gun still follows evaluated Quantum hand without changing grip"),
+	         Gun->GetAttachParent() == Follower && Gun->GetAttachSocketName() == TEXT("Weapon")
+	         && Gun->GetRelativeTransform().Equals(Grip, 0.001f)
+	         && Gun->GetComponentTransform().Equals(Grip * Follower->GetSocketTransform(TEXT("Weapon")), 0.02f));
+	TestTrue(TEXT("Holster preserves native body animation and no-head leader"),
+	         Character->GetMesh()->GetAnimClass() == UQuantumLocomotionAnimInstance::StaticClass()
+	         && Follower->LeaderPoseComponent.Get() == Character->GetMesh()
+	         && !Follower->GetAnimClass());
+	TestTrue(TEXT("Holster leaves body and head-mounted camera offsets untouched"),
+	         Character->GetMesh()->GetRelativeTransform().Equals(BodyRelative, 0.001f)
+	         && Character->GetFirstPersonCameraComponent()->GetRelativeLocation().Equals(CameraRelative, 0.001f)
+	         && Character->GetFirstPersonCameraComponent()->GetAttachParent() == Follower
+	         && Character->GetFirstPersonCameraComponent()->GetAttachSocketName() == TEXT("head"));
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	Fixture.Key(EKeys::RightMouseButton, false);
+	Fixture.Key(EKeys::H, true);
+	Fixture.Key(EKeys::H, false);
+	Character->SetWalking(true);
+	Fixture.QuantumStep(0.8f, true);
+	const FVector Foot = Character->GetMesh()->GetSocketLocation(TEXT("foot_l"));
+	Fixture.QuantumStep(0.1f, true);
+	TestTrue(TEXT("Holstered movement keeps evaluated walking animation"),
+	         Anim->GetAnimationAsset() == Anim->WalkAnimation
+	         && !Character->GetMesh()->GetSocketLocation(TEXT("foot_l")).Equals(Foot, 0.01f));
+	Fixture.Jump(true);
+	Fixture.QuantumStep(0.1f);
+	TestTrue(TEXT("Holstered jumping keeps native movement and animation"),
+	         Character->GetCharacterMovement()->IsFalling() && Anim->GetAnimationAsset() == Anim->JumpAnimation);
+	TestEqual(TEXT("All three weapons remain owned"), Character->GetOwnedWeaponCount(), 3);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsHolsterLifecycleTest, "MyFps.Weapons.HolsterSelectionAndLifecycle",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsHolsterLifecycleTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
+	if (!TestNotNull(TEXT("Saved armed player"), Character)) { return false; }
+	Fixture.RebuildInputMappings();
+	FShotRecorder Recorder(Fixture.World);
+	UInputMappingContext* Context = GetWeaponContext(Character);
+	if (!TestNotNull(TEXT("Runtime weapon context"), Context)) { return false; }
+	TestEqual(TEXT("Six weapon mappings including H"), Context->GetMappings().Num(), 6);
+	const FKey Keys[] = {EKeys::One, EKeys::Two, EKeys::Three};
+	Fixture.Controller->SetControlRotation(FRotator(45, 0, 0));
+	FMinimalViewInfo View;
+	Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+	for (int32 Slot = 0; Slot < 3; ++Slot)
+	{
+		Fixture.Key(EKeys::H, true);
+		Fixture.Key(EKeys::H, false);
+		TestTrue(TEXT("H holsters before number selection"), Character->IsWeaponHolstered());
+		// These presses begin while hidden, not just before holstering.
+		Fixture.Key(EKeys::LeftMouseButton, true);
+		Fixture.Key(EKeys::RightMouseButton, true);
+		const int32 Before = Recorder.Shots.Num();
+		Fixture.Key(Keys[Slot], true);
+		Fixture.Key(Keys[Slot], false);
+		AShooterWeapon* Weapon = Character->GetEquippedWeapon();
+		if (!TestNotNull(TEXT("Number key draws a weapon"), Weapon)) { return false; }
+		TestTrue(TEXT("All number keys draw, including the already-selected holstered pistol"),
+		         Character->GetCurrentWeaponSlot() == Slot && !Character->IsWeaponHolstered()
+		         && Weapon == Character->GetWeaponInSlot(Slot) && Weapon->IsWeaponActive());
+		Fixture.WeaponStep(Weapon->GetRefireRate() * 1.2f);
+		TestEqual(TEXT("Number draw never transfers a button pressed while hidden"), Recorder.Shots.Num(), Before);
+		TestFalse(TEXT("Number draw waits for fresh RMB"), Character->IsAiming());
+		Fixture.Key(EKeys::LeftMouseButton, false);
+		Fixture.Key(EKeys::RightMouseButton, false);
+		Fixture.Key(EKeys::RightMouseButton, true);
+		Fixture.QuantumStep(0.7f);
+		TestTrue(TEXT("Number draw does not leave aim stuck"), Character->IsAiming());
+		Fixture.Key(EKeys::LeftMouseButton, true);
+		Fixture.Key(EKeys::LeftMouseButton, false);
+		if (!TestEqual(TEXT("Each drawn slot fires a real fresh-press projectile"), Recorder.Shots.Num(), Before + 1))
+		{
+			return false;
+		}
+		TestTrue(TEXT("Infinite ammo unchanged by holster"), Weapon->HasInfiniteAmmo()
+		         && Weapon->GetBulletCount() == Weapon->GetMagazineSize());
+		for (const FRecordedShot& Shot : Recorder.Shots)
+		{
+			if (AShooterProjectile* Projectile = Shot.Projectile.Get()) { Projectile->Destroy(); }
+		}
+		Fixture.Key(EKeys::RightMouseButton, false);
+	}
+	Character->SetWeaponHolstered(true);
+	TestTrue(TEXT("Public same-slot selection draws"), Character->SelectWeaponSlot(2)
+	         && !Character->IsWeaponHolstered() && Character->GetEquippedWeapon()->IsWeaponActive());
+	Character->SetWeaponHolstered(true);
+	Character->DoSwitchWeapon();
+	TestTrue(TEXT("Cycle selection draws consistently"), !Character->IsWeaponHolstered()
+	         && Character->GetCurrentWeaponSlot() == 0 && Character->GetEquippedWeapon()->IsWeaponActive());
+	AShooterWeapon* Pistol = Character->GetEquippedWeapon();
+	Pistol->DeactivateWeapon();
+	TestTrue(TEXT("External deactivation reconciles holster state"), Character->IsWeaponHolstered());
+	Pistol->ActivateWeapon(TEXT("Player"));
+	TestTrue(TEXT("External activation reconciles draw state"), !Character->IsWeaponHolstered());
+	Character->SetWeaponHolstered(true);
+	Character->GetWeaponInSlot(1)->ActivateWeapon(TEXT("Player"));
+	TestTrue(TEXT("External owned activation selects without leaving a holstered active gun"),
+	         !Character->IsWeaponHolstered() && Character->GetCurrentWeaponSlot() == 1 && !Pistol->IsWeaponActive());
+	Character->SetWeaponHolstered(true);
+	const int32 BindingCount = CastChecked<UEnhancedInputComponent>(Character->InputComponent)->GetActionEventBindings()
+		.Num();
+	FCoreDelegates::ApplicationWillDeactivateDelegate.Broadcast();
+	FCoreDelegates::ApplicationWillEnterBackgroundDelegate.Broadcast();
+	Character->PawnClientRestart();
+	Fixture.RebuildInputMappings();
+	Character->PawnClientRestart();
+	Fixture.RebuildInputMappings();
+	TestTrue(TEXT("Focus and input restart never auto-draw"), Character->IsWeaponHolstered()
+	         && !Character->GetEquippedWeapon()->IsWeaponActive());
+	const UEnhancedInputComponent* Input = CastChecked<UEnhancedInputComponent>(Character->InputComponent);
+	TestEqual(TEXT("Holster restarts never duplicate bindings"), Input->GetActionEventBindings().Num(), BindingCount);
+	int32 HBindings = 0;
+	for (const FEnhancedActionKeyMapping& Mapping : Context->GetMappings())
+	{
+		if (Mapping.Key != EKeys::H) { continue; }
+		for (const TUniquePtr<FEnhancedInputActionEventBinding>& Binding : Input->GetActionEventBindings())
+		{
+			if (Binding->GetAction() == Mapping.Action)
+			{
+				++HBindings;
+				TestTrue(
+					TEXT("H binds Started only, never hold/release repeat"),
+					Binding->GetTriggerEvent() == ETriggerEvent::Started);
+			}
+		}
+	}
+	TestEqual(TEXT("Exactly one H binding after restarts"), HBindings, 1);
+	Fixture.Key(EKeys::H, true);
+	Fixture.Key(EKeys::H, false);
+	TestFalse(TEXT("Single H press after restart still draws exactly once"), Character->IsWeaponHolstered());
+	Character->SetWeaponHolstered(true);
+	Character->DisableInput(Fixture.Controller);
+	Fixture.Key(EKeys::H, true);
+	Fixture.Key(EKeys::H, false);
+	TestFalse(TEXT("Public selection cannot draw while disabled"), Character->SelectWeaponSlot(1));
+	TestTrue(TEXT("Disabled H cannot draw"), Character->IsWeaponHolstered());
+	Character->EnableInput(Fixture.Controller);
+	Fixture.InputStep(0.1f);
+	TestTrue(TEXT("Re-enabling input never auto-draws"), Character->IsWeaponHolstered());
+	Fixture.Controller->UnPossess();
+	Fixture.Key(EKeys::H, true);
+	Fixture.Key(EKeys::H, false);
+	Character->ToggleWeaponHolstered();
+	TestTrue(TEXT("Unpossessed H cannot draw"), Character->IsWeaponHolstered());
+	Fixture.Controller->Possess(Character);
+	Character->PawnClientRestart();
+	Fixture.RebuildInputMappings();
+	TestTrue(TEXT("Repossess retains holster"), Character->IsWeaponHolstered());
+	Fixture.Key(EKeys::H, true);
+	Fixture.Key(EKeys::H, false);
+	TestFalse(TEXT("Fresh H works after repossess"), Character->IsWeaponHolstered());
+	Character->TakeDamage(100000.0f, FDamageEvent(), nullptr, nullptr);
+	Fixture.Key(EKeys::H, true);
+	Fixture.Key(EKeys::H, false);
+	Character->ToggleWeaponHolstered();
+	TestTrue(TEXT("Dead H cannot draw"), Character->IsDead() && Character->IsWeaponHolstered()
+	         && !Character->GetEquippedWeapon()->IsWeaponActive());
+	TestEqual(TEXT("Lifecycle leaves inventory intact"), Character->GetOwnedWeaponCount(), 3);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsGrenadeProjectileTest, "MyFps.Weapons.LibraryGrenadeCollisionAndExplosion",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FFpsGrenadeProjectileTest::RunTest(const FString& Parameters)
 {
@@ -1546,20 +1956,23 @@ bool FFpsGrenadeProjectileTest::RunTest(const FString& Parameters)
 	USphereComponent* Collision = Grenade->FindComponentByClass<USphereComponent>();
 	if (!Movement || !Collision) { return false; }
 	const AShooterProjectile* Defaults = Grenade->GetClass()->GetDefaultObject<AShooterProjectile>();
-	const UProjectileMovementComponent* DefaultMovement = Defaults->FindComponentByClass<UProjectileMovementComponent>();
-	const FBoolProperty* ExplodeProperty = FindFProperty<FBoolProperty>(AShooterProjectile::StaticClass(), TEXT("bExplodeOnHit"));
-	const FFloatProperty* RadiusProperty = FindFProperty<FFloatProperty>(AShooterProjectile::StaticClass(), TEXT("ExplosionRadius"));
+	const UProjectileMovementComponent* DefaultMovement = Defaults->FindComponentByClass<
+		UProjectileMovementComponent>();
+	const FBoolProperty* ExplodeProperty = FindFProperty<FBoolProperty>(AShooterProjectile::StaticClass(),
+	                                                                    TEXT("bExplodeOnHit"));
+	const FFloatProperty* RadiusProperty = FindFProperty<FFloatProperty>(
+		AShooterProjectile::StaticClass(), TEXT("ExplosionRadius"));
 	if (!DefaultMovement || !ExplodeProperty || !RadiusProperty) { return false; }
 	TestTrue(TEXT("Library grenade retains explode-on-hit"), ExplodeProperty->GetPropertyValue_InContainer(Grenade));
 	TestTrue(TEXT("Library projectile movement/gravity/bounce are preserved"),
-		Movement->InitialSpeed == DefaultMovement->InitialSpeed
-		&& Movement->ProjectileGravityScale == DefaultMovement->ProjectileGravityScale
-		&& Movement->bShouldBounce == DefaultMovement->bShouldBounce);
+	         Movement->InitialSpeed == DefaultMovement->InitialSpeed
+	         && Movement->ProjectileGravityScale == DefaultMovement->ProjectileGravityScale
+	         && Movement->bShouldBounce == DefaultMovement->bShouldBounce);
 	TestTrue(TEXT("Actual grenade has initialized projectile velocity"), Movement->Velocity.Size() > 1);
 	const FVector Forward = Movement->Velocity.GetSafeNormal();
 	const FVector Side = FVector::CrossProduct(FVector::UpVector, Forward).GetSafeNormal();
 	if (!TestFalse(TEXT("Grenade launch has horizontal travel"), Side.IsNearlyZero())) { return false; }
-	const float FlightTime = 0.1f;
+	constexpr float FlightTime = 0.1f;
 	const FVector Impact = Grenade->GetActorLocation() + Movement->Velocity * FlightTime
 		+ FVector(0, 0, 0.5f * Movement->GetGravityZ() * FlightTime * FlightTime);
 	UBoxComponent* Wall = Fixture.AddBox(Impact, FVector(5, 1000, 1000));
@@ -1577,7 +1990,8 @@ bool FFpsGrenadeProjectileTest::RunTest(const FString& Parameters)
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	ACharacter* Victim = Fixture.World->SpawnActor<ACharacter>(ACharacter::StaticClass(),
-		Impact - Side * FMath::Max(60.0f, Radius * 0.25f), FRotator::ZeroRotator, SpawnParams);
+	                                                           Impact - Side * FMath::Max(60.0f, Radius * 0.25f),
+	                                                           FRotator::ZeroRotator, SpawnParams);
 	TestNotNull(TEXT("Explosion damage target"), Victim);
 	TArray<TWeakObjectPtr<AShooterWeapon>> Weapons;
 	for (int32 Slot = 0; Slot < 3; ++Slot) { Weapons.Add(Character->GetWeaponInSlot(Slot)); }
@@ -1585,9 +1999,10 @@ bool FFpsGrenadeProjectileTest::RunTest(const FString& Parameters)
 	Character->Destroy();
 	Fixture.WeaponStep(0.4f);
 	TestTrue(TEXT("Real grenade movement collides and runs hit/explosion lifecycle"),
-		!Recorder.Shots[0].Projectile.IsValid() || Collision->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+	         !Recorder.Shots[0].Projectile.IsValid() || Collision->GetCollisionEnabled() ==
+	         ECollisionEnabled::NoCollision);
 	TestTrue(TEXT("Radial explosion imparts outward impulse to real physics object"),
-		FVector::DotProduct(PhysicsBox->GetPhysicsLinearVelocity(), Side) > 0.001f);
+	         FVector::DotProduct(PhysicsBox->GetPhysicsLinearVelocity(), Side) > 0.001f);
 	TestEqual(TEXT("Released/unpossessed launcher never refires"), Recorder.Shots.Num(), 1);
 	for (const TWeakObjectPtr<AShooterWeapon>& Weapon : Weapons)
 	{
@@ -1597,7 +2012,7 @@ bool FFpsGrenadeProjectileTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsCloseWallProjectileTest, "MyFps.Weapons.CloseWallMuzzleObstruction",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FFpsCloseWallProjectileTest::RunTest(const FString& Parameters)
 {
@@ -1611,13 +2026,18 @@ bool FFpsCloseWallProjectileTest::RunTest(const FString& Parameters)
 	Character->SelectWeaponSlot(1);
 	AShooterWeapon* Rifle = Character->GetEquippedWeapon();
 	if (!TestNotNull(TEXT("Library rifle"), Rifle)) { return false; }
-	const FNameProperty* MuzzleProperty = FindFProperty<FNameProperty>(AShooterWeapon::StaticClass(), TEXT("MuzzleSocketName"));
-	const FFloatProperty* OffsetProperty = FindFProperty<FFloatProperty>(AShooterWeapon::StaticClass(), TEXT("MuzzleOffset"));
+	const FNameProperty* MuzzleProperty = FindFProperty<FNameProperty>(AShooterWeapon::StaticClass(),
+	                                                                   TEXT("MuzzleSocketName"));
+	const FFloatProperty* OffsetProperty = FindFProperty<FFloatProperty>(
+		AShooterWeapon::StaticClass(), TEXT("MuzzleOffset"));
 	if (!MuzzleProperty || !OffsetProperty) { return false; }
 	float StandingViewZ = 0;
 	for (bool bProne : {false, true})
 	{
-		if (bProne && !TestTrue(TEXT("Close-wall test enters real prone stance"), Character->ToggleProne())) { return false; }
+		if (bProne && !TestTrue(TEXT("Close-wall test enters real prone stance"), Character->ToggleProne()))
+		{
+			return false;
+		}
 		Fixture.WeaponStep(Rifle->GetRefireRate() * 1.2f);
 		Fixture.TickQuantumPose(1.0f / 120);
 		FMinimalViewInfo View;
@@ -1629,8 +2049,8 @@ bool FFpsCloseWallProjectileTest::RunTest(const FString& Parameters)
 		if (!bProne) { StandingViewZ = ViewOrigin.Z; }
 		else { TestTrue(TEXT("Obstruction origin follows lowered prone camera"), StandingViewZ - ViewOrigin.Z > 40); }
 		if (!TestTrue(TEXT("Obstruction fixture remains attached to the animated hand, not camera"),
-			Rifle->GetFirstPersonMesh()->GetAttachParent() == Character->GetFirstPersonMesh()
-			&& Rifle->GetFirstPersonMesh()->GetAttachSocketName() == TEXT("Weapon"))) { return false; }
+		              Rifle->GetFirstPersonMesh()->GetAttachParent() == Character->GetFirstPersonMesh()
+		              && Rifle->GetFirstPersonMesh()->GetAttachSocketName() == TEXT("Weapon"))) { return false; }
 		// Test-only socket-space extension puts the muzzle beyond a known wall
 		// regardless of the idle/prone hand pose. Never reattach to the camera.
 		FTransform& HandAdjustment = Character->WeaponSlotPresentation[1].FirstPersonHandTransform;
@@ -1638,25 +2058,31 @@ bool FFpsCloseWallProjectileTest::RunTest(const FString& Parameters)
 		Character->AttachWeaponMeshes(Rifle);
 		const FName MuzzleSocket = MuzzleProperty->GetPropertyValue_InContainer(Rifle);
 		const FVector UnadjustedMuzzle = Rifle->GetFirstPersonMesh()->GetSocketLocation(MuzzleSocket);
-		const FVector DesiredMuzzle = ViewOrigin + Forward * (100.0f + FMath::Abs(OffsetProperty->GetPropertyValue_InContainer(Rifle)));
+		const FVector DesiredMuzzle = ViewOrigin + Forward * (100.0f + FMath::Abs(
+			OffsetProperty->GetPropertyValue_InContainer(Rifle)));
 		HandAdjustment.SetTranslation(Character->GetFirstPersonMesh()->GetSocketTransform(TEXT("Weapon"))
-			.InverseTransformVector(DesiredMuzzle - UnadjustedMuzzle));
+		                                       .InverseTransformVector(DesiredMuzzle - UnadjustedMuzzle));
 		Character->AttachWeaponMeshes(Rifle);
-		const FVector Muzzle = Rifle->GetFirstPersonMesh()->GetSocketLocation(MuzzleProperty->GetPropertyValue_InContainer(Rifle));
+		const FVector Muzzle = Rifle->GetFirstPersonMesh()->GetSocketLocation(
+			MuzzleProperty->GetPropertyValue_InContainer(Rifle));
 		// A real wall 60cm from the view, intentionally behind the extended muzzle.
-		const float WallDistance = 60.0f;
-		const float WallHalfDepth = 5.0f;
+		constexpr float WallDistance = 60.0f;
+		constexpr float WallHalfDepth = 5.0f;
 		const float FrontDepth = WallDistance - WallHalfDepth;
 		UBoxComponent* Wall = Fixture.AddBox(ViewOrigin + Forward * WallDistance, FVector(WallHalfDepth, 200, 200));
 		Wall->SetWorldRotation(Forward.Rotation());
 		const FVector Target = Character->GetWeaponTargetLocation();
-		const FVector OldSpawn = Muzzle + (Target - Muzzle).GetSafeNormal() * OffsetProperty->GetPropertyValue_InContainer(Rifle);
+		const FVector OldSpawn = Muzzle + (Target - Muzzle).GetSafeNormal() * OffsetProperty->
+			GetPropertyValue_InContainer(Rifle);
 		TestTrue(TEXT("Fixture exercises muzzle spawn beyond a nearby wall"),
-			FVector::DotProduct(OldSpawn - ViewOrigin, Forward) > WallDistance + WallHalfDepth);
+		         FVector::DotProduct(OldSpawn - ViewOrigin, Forward) > WallDistance + WallHalfDepth);
 		const int32 Before = Recorder.Shots.Num();
 		Fixture.Key(EKeys::LeftMouseButton, true);
 		Fixture.Key(EKeys::LeftMouseButton, false);
-		if (!TestEqual(TEXT("Close-wall press spawns one actual projectile"), Recorder.Shots.Num(), Before + 1)) { return false; }
+		if (!TestEqual(TEXT("Close-wall press spawns one actual projectile"), Recorder.Shots.Num(), Before + 1))
+		{
+			return false;
+		}
 		AShooterProjectile* Projectile = Recorder.Shots[Before].Projectile.Get();
 		if (!TestNotNull(TEXT("Live close-wall projectile"), Projectile)) { return false; }
 		USphereComponent* Collision = Projectile->FindComponentByClass<USphereComponent>();
@@ -1664,25 +2090,27 @@ bool FFpsCloseWallProjectileTest::RunTest(const FString& Parameters)
 		const float Radius = Collision->GetScaledSphereRadius();
 		const FVector Spawn = Recorder.Shots[Before].SpawnTransform.GetLocation();
 		TestTrue(TEXT("Hand-parented weapon still uses the actual owner camera obstruction origin"),
-			Spawn.Equals(ViewOrigin, 0.1f));
+		         Spawn.Equals(ViewOrigin, 0.1f));
 		TestTrue(TEXT("Whole projectile sphere spawns on camera side of blocker"),
-			FVector::DotProduct(Spawn - ViewOrigin, Forward) + Radius < FrontDepth + 0.1f);
+		         FVector::DotProduct(Spawn - ViewOrigin, Forward) + Radius < FrontDepth + 0.1f);
 		TestTrue(TEXT("Close-wall projectile aims forward, not back from the far side"),
-			FVector::DotProduct(Recorder.Shots[Before].SpawnTransform.GetRotation().GetForwardVector(), Forward) > 0.9f);
+		         FVector::DotProduct(Recorder.Shots[Before].SpawnTransform.GetRotation().GetForwardVector(),
+		                             Forward) > 0.9f);
 		// Actual world/projectile/physics ticks, stopping at the first hit rather
 		// than inspecting only a computed spawn transform or triggering NotifyHit.
 		for (int32 Frame = 0; Frame < 200 && Recorder.Shots[Before].Projectile.IsValid()
-			&& Collision->GetCollisionEnabled() != ECollisionEnabled::NoCollision; ++Frame)
+		     && Collision->GetCollisionEnabled() != ECollisionEnabled::NoCollision; ++Frame)
 		{
 			Fixture.WeaponStep(0.001f);
 		}
 		TestTrue(TEXT("Real projectile movement hits the close blocker"),
-			!Recorder.Shots[Before].Projectile.IsValid() || Collision->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+		         !Recorder.Shots[Before].Projectile.IsValid() || Collision->GetCollisionEnabled() ==
+		         ECollisionEnabled::NoCollision);
 		if (Recorder.Shots[Before].Projectile.IsValid())
 		{
 			const float HitDepth = FVector::DotProduct(Projectile->GetActorLocation() - ViewOrigin, Forward);
 			TestTrue(TEXT("Collision occurred at near wall face, never through it"),
-				HitDepth >= FrontDepth - Radius - 5.0f && HitDepth < FrontDepth + 0.1f);
+			         HitDepth >= FrontDepth - Radius - 5.0f && HitDepth < FrontDepth + 0.1f);
 		}
 		Wall->GetOwner()->Destroy();
 	}
@@ -1692,15 +2120,17 @@ bool FFpsCloseWallProjectileTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsOwnerCollisionThrustTest, "MyFps.Weapons.NoOwnerCollisionThrust",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FFpsOwnerCollisionThrustTest::RunTest(const FString& Parameters)
 {
 	using namespace FpsMovementTests;
 	constexpr float DeltaSeconds = 1.0f / 120;
 	constexpr int32 Frames = 42;
-	const FNameProperty* MuzzleProperty = FindFProperty<FNameProperty>(AShooterWeapon::StaticClass(), TEXT("MuzzleSocketName"));
-	const FFloatProperty* OffsetProperty = FindFProperty<FFloatProperty>(AShooterWeapon::StaticClass(), TEXT("MuzzleOffset"));
+	const FNameProperty* MuzzleProperty = FindFProperty<FNameProperty>(AShooterWeapon::StaticClass(),
+	                                                                   TEXT("MuzzleSocketName"));
+	const FFloatProperty* OffsetProperty = FindFProperty<FFloatProperty>(
+		AShooterWeapon::StaticClass(), TEXT("MuzzleOffset"));
 	if (!MuzzleProperty || !OffsetProperty) { return false; }
 
 	for (int32 Slot : {0, 1})
@@ -1737,11 +2167,11 @@ bool FFpsOwnerCollisionThrustTest::RunTest(const FString& Parameters)
 				const FVector Muzzle = Gun->GetSocketLocation(MuzzleProperty->GetPropertyValue_InContainer(Weapon));
 				Character->WeaponSlotPresentation[Slot].FirstPersonHandTransform.SetTranslation(
 					Character->GetFirstPersonMesh()->GetSocketTransform(TEXT("Weapon"))
-					.InverseTransformVector(DesiredMuzzle - Muzzle));
+					         .InverseTransformVector(DesiredMuzzle - Muzzle));
 				Character->AttachWeaponMeshes(Weapon);
 				TestTrue(TEXT("Reproduction retains animated hand attachment"),
-					Gun->GetAttachParent() == Character->GetFirstPersonMesh()
-					&& Gun->GetAttachSocketName() == TEXT("Weapon"));
+				         Gun->GetAttachParent() == Character->GetFirstPersonMesh()
+				         && Gun->GetAttachSocketName() == TEXT("Weapon"));
 
 				UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
 				const int32 InitialIgnoreCount = Capsule->GetMoveIgnoreActors().Num();
@@ -1752,17 +2182,25 @@ bool FFpsOwnerCollisionThrustTest::RunTest(const FString& Parameters)
 				USphereComponent* FirstCollision = nullptr;
 				if (bFiring)
 				{
-					if (!TestEqual(TEXT("LMB fires one actual library bullet immediately"), Recorder.Shots.Num(), 1)) { return false; }
+					if (!TestEqual(TEXT("LMB fires one actual library bullet immediately"), Recorder.Shots.Num(), 1))
+					{
+						return false;
+					}
 					FirstProjectile = Recorder.Shots[0].Projectile.Get();
 					if (!TestNotNull(TEXT("Live fired bullet"), FirstProjectile)) { return false; }
 					FirstCollision = FirstProjectile->FindComponentByClass<USphereComponent>();
 					if (!TestNotNull(TEXT("Real bullet collision"), FirstCollision)) { return false; }
 					TestTrue(TEXT("Actual shot spawns at the hand muzzle, not a camera fallback"),
-						Recorder.Shots[0].SpawnTransform.GetLocation().Equals(DesiredSpawn, 0.1f));
+					         Recorder.Shots[0].SpawnTransform.GetLocation().Equals(DesiredSpawn, 0.1f));
 					TestTrue(TEXT("Fired sphere initially overlaps the pre-shot shooter capsule"),
-						FirstCollision->OverlapComponent(Start, Capsule->GetComponentQuat(), Capsule->GetCollisionShape()));
-					TestTrue(TEXT("Projectile movement ignores its shooter"), FirstCollision->GetMoveIgnoreActors().Contains(Character));
-					TestTrue(TEXT("Shooter movement reciprocally ignores its projectile"), Capsule->GetMoveIgnoreActors().Contains(FirstProjectile));
+					         FirstCollision->OverlapComponent(Start, Capsule->GetComponentQuat(),
+					                                          Capsule->GetCollisionShape()));
+					TestTrue(
+						TEXT("Projectile movement ignores its shooter"),
+						FirstCollision->GetMoveIgnoreActors().Contains(Character));
+					TestTrue(
+						TEXT("Shooter movement reciprocally ignores its projectile"),
+						Capsule->GetMoveIgnoreActors().Contains(FirstProjectile));
 				}
 
 				FVector Previous = Start;
@@ -1775,7 +2213,8 @@ bool FFpsOwnerCollisionThrustTest::RunTest(const FString& Parameters)
 					const FVector Position = Character->GetActorLocation() - Start;
 					const FVector Velocity = Character->GetCharacterMovement()->Velocity;
 					PeakStepSpeed = FMath::Max(PeakStepSpeed,
-						static_cast<float>((Character->GetActorLocation() - Previous).Size() / DeltaSeconds));
+					                           static_cast<float>((Character->GetActorLocation() - Previous).Size() /
+						                           DeltaSeconds));
 					Previous = Character->GetActorLocation();
 					if (!bFiring)
 					{
@@ -1785,9 +2224,11 @@ bool FFpsOwnerCollisionThrustTest::RunTest(const FString& Parameters)
 					else
 					{
 						MaxPositionDifference = FMath::Max(MaxPositionDifference,
-							static_cast<float>((Position - BaselinePositions[Frame]).Size()));
+						                                   static_cast<float>((Position - BaselinePositions[Frame]).
+							                                   Size()));
 						MaxVelocityDifference = FMath::Max(MaxVelocityDifference,
-							static_cast<float>((Velocity - BaselineVelocities[Frame]).Size()));
+						                                   static_cast<float>((Velocity - BaselineVelocities[Frame]).
+							                                   Size()));
 					}
 				}
 				if (!bFiring)
@@ -1797,21 +2238,29 @@ bool FFpsOwnerCollisionThrustTest::RunTest(const FString& Parameters)
 					continue;
 				}
 
-				AddInfo(FString::Printf(TEXT("Owner collision slot=%d moving=%d: max position error=%.3f cm, velocity error=%.3f cm/s, peak step speed=%.3f vs baseline %.3f cm/s"),
+				AddInfo(FString::Printf(
+					TEXT(
+						"Owner collision slot=%d moving=%d: max position error=%.3f cm, velocity error=%.3f cm/s, peak step speed=%.3f vs baseline %.3f cm/s"),
 					Slot, bMoving, MaxPositionDifference, MaxVelocityDifference, PeakStepSpeed, BaselinePeakStepSpeed));
-				TestTrue(TEXT("Firing cannot displace the capsule relative to identical no-fire input"), MaxPositionDifference < 0.5f);
-				TestTrue(TEXT("Firing cannot accelerate CMC relative to identical no-fire input"), MaxVelocityDifference < 1.0f);
+				TestTrue(
+					TEXT("Firing cannot displace the capsule relative to identical no-fire input"),
+					MaxPositionDifference < 0.5f);
+				TestTrue(
+					TEXT("Firing cannot accelerate CMC relative to identical no-fire input"),
+					MaxVelocityDifference < 1.0f);
 				TestTrue(TEXT("Rifle hold actually refires; pistol remains semi-auto"),
-					Slot == 1 ? Recorder.Shots.Num() >= 3 : Recorder.Shots.Num() == 1);
+				         Slot == 1 ? Recorder.Shots.Num() >= 3 : Recorder.Shots.Num() == 1);
 				TestTrue(TEXT("Actual bullet travels beyond the shooter rather than being rejected or stopped"),
-					IsValid(FirstProjectile) && FirstCollision->GetCollisionEnabled() != ECollisionEnabled::NoCollision
-					&& FirstProjectile->GetActorLocation().X - Start.X > 200);
+				         IsValid(FirstProjectile) && FirstCollision->GetCollisionEnabled() !=
+				         ECollisionEnabled::NoCollision
+				         && FirstProjectile->GetActorLocation().X - Start.X > 200);
 				Fixture.Key(EKeys::LeftMouseButton, false);
 
 				if (Slot == 0 && !bMoving && IsValid(FirstProjectile))
 				{
 					// The shooter exception must not disable collision with other pawns.
-					const UProjectileMovementComponent* BulletMovement = FirstProjectile->FindComponentByClass<UProjectileMovementComponent>();
+					const UProjectileMovementComponent* BulletMovement = FirstProjectile->FindComponentByClass<
+						UProjectileMovementComponent>();
 					if (!TestNotNull(TEXT("Library bullet movement"), BulletMovement)) { return false; }
 					FActorSpawnParameters SpawnParams;
 					SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -1820,16 +2269,18 @@ bool FFpsOwnerCollisionThrustTest::RunTest(const FString& Parameters)
 						FRotator::ZeroRotator, SpawnParams);
 					if (!TestNotNull(TEXT("Non-owner pawn collision target"), OtherPawn)) { return false; }
 					TestFalse(TEXT("Non-owner pawn is not in projectile movement ignore list"),
-						FirstCollision->GetMoveIgnoreActors().Contains(OtherPawn));
+					          FirstCollision->GetMoveIgnoreActors().Contains(OtherPawn));
 					Fixture.WeaponStep(0.04f);
 					TestTrue(TEXT("Actual fired bullet still hits another pawn"),
-						!Recorder.Shots[0].Projectile.IsValid() || FirstCollision->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+					         !Recorder.Shots[0].Projectile.IsValid() || FirstCollision->GetCollisionEnabled() ==
+					         ECollisionEnabled::NoCollision);
 				}
 				for (const FRecordedShot& Shot : Recorder.Shots)
 				{
 					if (AShooterProjectile* Projectile = Shot.Projectile.Get()) { Projectile->Destroy(); }
 				}
-				TestEqual(TEXT("Destroying fired bullets restores shooter movement ignore list (no infinite-ammo leak)"),
+				TestEqual(
+					TEXT("Destroying fired bullets restores shooter movement ignore list (no infinite-ammo leak)"),
 					Capsule->GetMoveIgnoreActors().Num(), InitialIgnoreCount);
 			}
 		}

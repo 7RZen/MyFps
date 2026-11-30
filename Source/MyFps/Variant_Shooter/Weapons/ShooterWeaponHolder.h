@@ -25,7 +25,6 @@ class MYFPS_API IShooterWeaponHolder
 	GENERATED_BODY()
 
 public:
-
 	/** Attaches a weapon's meshes to the owner */
 	virtual void AttachWeaponMeshes(AShooterWeapon* Weapon) = 0;
 

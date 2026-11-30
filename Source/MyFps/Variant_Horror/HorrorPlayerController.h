@@ -18,9 +18,8 @@ UCLASS(abstract, config="Game")
 class MYFPS_API AHorrorPlayerController : public APlayerController
 {
 	GENERATED_BODY()
-	
-protected:
 
+protected:
 	/** Type of UI widget to spawn */
 	UPROPERTY(EditAnywhere, Category="Horror|UI")
 	TSubclassOf<UHorrorUI> HorrorUIClass;
@@ -30,12 +29,10 @@ protected:
 	TObjectPtr<UHorrorUI> HorrorUI;
 
 public:
-
 	/** Constructor */
 	AHorrorPlayerController();
 
 protected:
-
 	/** Input Mapping Contexts */
 	UPROPERTY(EditAnywhere, Category ="Input|Input Mappings")
 	TArray<UInputMappingContext*> DefaultMappingContexts;

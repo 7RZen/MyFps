@@ -18,14 +18,12 @@ UCLASS(abstract, config="Game")
 class MYFPS_API AMyFpsPlayerController : public APlayerController
 {
 	GENERATED_BODY()
-	
-public:
 
+public:
 	/** Constructor */
 	AMyFpsPlayerController();
 
 protected:
-
 	/** Input Mapping Contexts */
 	UPROPERTY(EditAnywhere, Category="Input|Input Mappings")
 	TArray<UInputMappingContext*> DefaultMappingContexts;

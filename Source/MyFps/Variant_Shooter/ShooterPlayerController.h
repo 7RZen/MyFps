@@ -19,9 +19,8 @@ UCLASS(abstract, config="Game")
 class MYFPS_API AShooterPlayerController : public APlayerController
 {
 	GENERATED_BODY()
-	
-protected:
 
+protected:
 	/** Input mapping contexts for this player */
 	UPROPERTY(EditAnywhere, Category="Input|Input Mappings")
 	TArray<UInputMappingContext*> DefaultMappingContexts;
@@ -65,8 +64,6 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Shooter|Team")
 	TArray<FName> TeamTags;
 
-protected:
-
 	/** Gameplay Initialization */
 	virtual void BeginPlay() override;
 
@@ -92,7 +89,6 @@ protected:
 	bool ShouldUseTouchControls() const;
 
 public:
-
 	/** Assigns a team ID to this player */
 	void SetTeam(uint8 Team);
 };

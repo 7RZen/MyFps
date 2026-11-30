@@ -19,7 +19,8 @@ struct MYFPS_API FArmedWeaponPresentation
 	FTransform FirstPersonCameraTransform = FTransform(FRotator(0, -90, 0), FVector(35, 15, -15));
 
 	/** Fine tuning relative to the authored Weapon socket, not the camera or hand bone. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Weapons", meta=(DisplayName="First Person Socket-Space Transform"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Weapons",
+		meta=(DisplayName="First Person Socket-Space Transform"))
 	FTransform FirstPersonHandTransform = FTransform::Identity;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Weapons")
@@ -64,6 +65,16 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Weapons")
 	int32 GetOwnedWeaponCount() const { return OwnedWeapons.Num(); }
+
+	UFUNCTION(BlueprintPure, Category="Weapons")
+	bool IsWeaponHolstered() const { return bWeaponHolstered; }
+
+	/** Retains the selected weapon; drawing requires usable player controls and fresh fire/aim presses. */
+	UFUNCTION(BlueprintCallable, Category="Weapons")
+	void SetWeaponHolstered(bool bHolstered);
+
+	UFUNCTION(BlueprintCallable, Category="Weapons")
+	void ToggleWeaponHolstered();
 
 	UFUNCTION(BlueprintPure, Category="Weapons|Aim")
 	bool IsAiming() const;
@@ -133,6 +144,9 @@ private:
 	TObjectPtr<UInputAction> WeaponAimAction;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> WeaponHolsterAction;
+
+	UPROPERTY(Transient)
 	TArray<TObjectPtr<UInputAction>> WeaponSelectionActions;
 
 	TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> WeaponInputSubsystem;
@@ -149,4 +163,5 @@ private:
 	bool bAimFromInput = false;
 	bool bRequireAimRelease = false;
 	bool bSwitchingWeapon = false;
+	bool bWeaponHolstered = false;
 };

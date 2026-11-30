@@ -38,7 +38,8 @@ void AHorrorCharacter::BeginPlay()
 	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
 
 	// start the sprint tick timer
-	GetWorld()->GetTimerManager().SetTimer(SprintTimer, this, &AHorrorCharacter::SprintFixedTick, SprintFixedTickTime, true);
+	GetWorld()->GetTimerManager().SetTimer(SprintTimer, this, &AHorrorCharacter::SprintFixedTick, SprintFixedTickTime,
+	                                       true);
 }
 
 void AHorrorCharacter::EndPlay(EEndPlayReason::Type EndPlayReason)
@@ -58,9 +59,10 @@ void AHorrorCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 		if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent))
 		{
 			// Sprinting
-			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Started, this, &AHorrorCharacter::DoStartSprint);
-			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this, &AHorrorCharacter::DoEndSprint);
-
+			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Started, this,
+			                                   &AHorrorCharacter::DoStartSprint);
+			EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Completed, this,
+			                                   &AHorrorCharacter::DoEndSprint);
 		}
 	}
 }
@@ -79,7 +81,6 @@ void AHorrorCharacter::DoStartSprint()
 		// call the sprint state changed delegate
 		OnSprintStateChanged.Broadcast(true);
 	}
-
 }
 
 void AHorrorCharacter::DoEndSprint()
@@ -103,7 +104,6 @@ void AHorrorCharacter::SprintFixedTick()
 	// are we out of recovery, still have stamina and are moving faster than our walk speed?
 	if (bSprinting && !bRecovering && GetVelocity().Length() > WalkSpeed)
 	{
-
 		// do we still have meter to burn?
 		if (SprintMeter > 0.0f)
 		{
@@ -120,9 +120,9 @@ void AHorrorCharacter::SprintFixedTick()
 				GetCharacterMovement()->MaxWalkSpeed = RecoveringWalkSpeed;
 			}
 		}
-		
-	} else {
-
+	}
+	else
+	{
 		// recover stamina
 		SprintMeter = FMath::Min(SprintMeter + SprintFixedTickTime, SprintTime);
 
@@ -137,10 +137,8 @@ void AHorrorCharacter::SprintFixedTick()
 			// update the sprint state depending on whether the button is down or not
 			OnSprintStateChanged.Broadcast(bSprinting);
 		}
-
 	}
 
 	// broadcast the sprint meter updated delegate
 	OnSprintMeterUpdated.Broadcast(SprintMeter / SprintTime);
-
 }

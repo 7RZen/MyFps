@@ -66,19 +66,23 @@ void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 	{
 		if (FireAction)
 		{
-			EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Started, this, &AShooterCharacter::DoStartFiring);
-			EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Completed, this, &AShooterCharacter::DoStopFiring);
-			EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Canceled, this, &AShooterCharacter::DoStopFiring);
+			EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Started, this,
+			                                   &AShooterCharacter::DoStartFiring);
+			EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Completed, this,
+			                                   &AShooterCharacter::DoStopFiring);
+			EnhancedInputComponent->BindAction(FireAction, ETriggerEvent::Canceled, this,
+			                                   &AShooterCharacter::DoStopFiring);
 		}
 		if (SwitchWeaponAction)
 		{
-			EnhancedInputComponent->BindAction(SwitchWeaponAction, ETriggerEvent::Triggered, this, &AShooterCharacter::DoSwitchWeapon);
+			EnhancedInputComponent->BindAction(SwitchWeaponAction, ETriggerEvent::Triggered, this,
+			                                   &AShooterCharacter::DoSwitchWeapon);
 		}
 	}
-
 }
 
-float AShooterCharacter::TakeDamage(float Damage, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+float AShooterCharacter::TakeDamage(float Damage, const struct FDamageEvent& DamageEvent, AController* EventInstigator,
+                                    AActor* DamageCauser)
 {
 	// ignore if already dead
 	if (CurrentHP <= 0.0f)
@@ -176,7 +180,8 @@ void AShooterCharacter::DoSwitchWeapon()
 			// loop back to the beginning of the array
 			WeaponIndex = 0;
 		}
-		else {
+		else
+		{
 			// select the next weapon index
 			++WeaponIndex;
 		}
@@ -199,7 +204,6 @@ void AShooterCharacter::AttachWeaponMeshes(AShooterWeapon* Weapon)
 	// attach the weapon meshes
 	Weapon->GetFirstPersonMesh()->AttachToComponent(GetFirstPersonMesh(), AttachmentRule, FirstPersonWeaponSocket);
 	Weapon->GetThirdPersonMesh()->AttachToComponent(GetMesh(), AttachmentRule, ThirdPersonWeaponSocket);
-	
 }
 
 void AShooterCharacter::PlayFiringMontage(UAnimMontage* Montage)
@@ -254,7 +258,8 @@ void AShooterCharacter::AddWeaponClass(const TSubclassOf<AShooterWeapon>& Weapon
 		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		SpawnParams.TransformScaleMethod = ESpawnActorScaleMethod::MultiplyWithRoot;
 
-		AShooterWeapon* AddedWeapon = GetWorld()->SpawnActor<AShooterWeapon>(WeaponClass, GetActorTransform(), SpawnParams);
+		AShooterWeapon* AddedWeapon = GetWorld()->SpawnActor<AShooterWeapon>(
+			WeaponClass, GetActorTransform(), SpawnParams);
 
 		if (IsValid(AddedWeapon))
 		{
@@ -273,7 +278,8 @@ void AShooterCharacter::AddWeaponClass(const TSubclassOf<AShooterWeapon>& Weapon
 		}
 		else
 		{
-			UE_LOG(LogMyFps, Error, TEXT("%s: failed to spawn weapon %s."), *GetName(), *GetNameSafe(WeaponClass.Get()));
+			UE_LOG(LogMyFps, Error, TEXT("%s: failed to spawn weapon %s."), *GetName(),
+			       *GetNameSafe(WeaponClass.Get()));
 		}
 	}
 }
@@ -311,7 +317,6 @@ AShooterWeapon* AShooterCharacter::FindWeaponOfType(TSubclassOf<AShooterWeapon> 
 
 	// weapon not found
 	return nullptr;
-
 }
 
 void AShooterCharacter::Die()
@@ -330,7 +335,7 @@ void AShooterCharacter::Die()
 
 	// grant the death tag to the character
 	Tags.Add(DeathTag);
-		
+
 	// stop character movement
 	GetCharacterMovement()->StopMovementImmediately();
 	GetCharacterMovement()->DisableMovement();

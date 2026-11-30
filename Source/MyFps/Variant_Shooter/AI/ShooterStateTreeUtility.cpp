@@ -19,9 +19,10 @@ bool FStateTreeLineOfSightToTargetCondition::TestCondition(FStateTreeExecutionCo
 	{
 		return !InstanceData.bMustHaveLineOfSight;
 	}
-	
+
 	// check if the character is facing towards the target
-	const FVector TargetDir = (InstanceData.Target->GetActorLocation() - InstanceData.Character->GetActorLocation()).GetSafeNormal();
+	const FVector TargetDir = (InstanceData.Target->GetActorLocation() - InstanceData.Character->GetActorLocation()).
+		GetSafeNormal();
 
 	const float FacingDot = FVector::DotProduct(TargetDir, InstanceData.Character->GetActorForwardVector());
 	const float MaxDot = FMath::Cos(FMath::DegreesToRadians(InstanceData.LineOfSightConeAngle));
@@ -70,7 +71,10 @@ bool FStateTreeLineOfSightToTargetCondition::TestCondition(FStateTreeExecutionCo
 }
 
 #if WITH_EDITOR
-FText FStateTreeLineOfSightToTargetCondition::GetDescription(const FGuid& ID, FStateTreeDataView InstanceDataView, const IStateTreeBindingLookup& BindingLookup, EStateTreeNodeFormatting Formatting /*= EStateTreeNodeFormatting::Text*/) const
+FText FStateTreeLineOfSightToTargetCondition::GetDescription(const FGuid& ID, FStateTreeDataView InstanceDataView,
+                                                             const IStateTreeBindingLookup& BindingLookup,
+                                                             EStateTreeNodeFormatting Formatting
+                                                             /*= EStateTreeNodeFormatting::Text*/) const
 {
 	return FText::FromString("<b>Has Line of Sight</b>");
 }
@@ -78,7 +82,8 @@ FText FStateTreeLineOfSightToTargetCondition::GetDescription(const FGuid& ID, FS
 
 ////////////////////////////////////////////////////////////////////
 
-EStateTreeRunStatus FStateTreeFaceActorTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+EStateTreeRunStatus FStateTreeFaceActorTask::EnterState(FStateTreeExecutionContext& Context,
+                                                        const FStateTreeTransitionResult& Transition) const
 {
 	// get the instance data
 	FInstanceDataType& InstanceData = Context.GetInstanceData(*this);
@@ -89,7 +94,8 @@ EStateTreeRunStatus FStateTreeFaceActorTask::EnterState(FStateTreeExecutionConte
 	return EStateTreeRunStatus::Running;
 }
 
-void FStateTreeFaceActorTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+void FStateTreeFaceActorTask::ExitState(FStateTreeExecutionContext& Context,
+                                        const FStateTreeTransitionResult& Transition) const
 {
 	// get the instance data
 	FInstanceDataType& InstanceData = Context.GetInstanceData(*this);
@@ -99,7 +105,10 @@ void FStateTreeFaceActorTask::ExitState(FStateTreeExecutionContext& Context, con
 }
 
 #if WITH_EDITOR
-FText FStateTreeFaceActorTask::GetDescription(const FGuid& ID, FStateTreeDataView InstanceDataView, const IStateTreeBindingLookup& BindingLookup, EStateTreeNodeFormatting Formatting /*= EStateTreeNodeFormatting::Text*/) const
+FText FStateTreeFaceActorTask::GetDescription(const FGuid& ID, FStateTreeDataView InstanceDataView,
+                                              const IStateTreeBindingLookup& BindingLookup,
+                                              EStateTreeNodeFormatting Formatting /*= EStateTreeNodeFormatting::Text*/)
+const
 {
 	return FText::FromString("<b>Face Towards Actor</b>");
 }
@@ -107,7 +116,8 @@ FText FStateTreeFaceActorTask::GetDescription(const FGuid& ID, FStateTreeDataVie
 
 ////////////////////////////////////////////////////////////////////
 
-EStateTreeRunStatus FStateTreeFaceLocationTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+EStateTreeRunStatus FStateTreeFaceLocationTask::EnterState(FStateTreeExecutionContext& Context,
+                                                           const FStateTreeTransitionResult& Transition) const
 {
 	// get the instance data
 	FInstanceDataType& InstanceData = Context.GetInstanceData(*this);
@@ -118,7 +128,8 @@ EStateTreeRunStatus FStateTreeFaceLocationTask::EnterState(FStateTreeExecutionCo
 	return EStateTreeRunStatus::Running;
 }
 
-void FStateTreeFaceLocationTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+void FStateTreeFaceLocationTask::ExitState(FStateTreeExecutionContext& Context,
+                                           const FStateTreeTransitionResult& Transition) const
 {
 	// get the instance data
 	FInstanceDataType& InstanceData = Context.GetInstanceData(*this);
@@ -128,7 +139,10 @@ void FStateTreeFaceLocationTask::ExitState(FStateTreeExecutionContext& Context, 
 }
 
 #if WITH_EDITOR
-FText FStateTreeFaceLocationTask::GetDescription(const FGuid& ID, FStateTreeDataView InstanceDataView, const IStateTreeBindingLookup& BindingLookup, EStateTreeNodeFormatting Formatting /*= EStateTreeNodeFormatting::Text*/) const
+FText FStateTreeFaceLocationTask::GetDescription(const FGuid& ID, FStateTreeDataView InstanceDataView,
+                                                 const IStateTreeBindingLookup& BindingLookup,
+                                                 EStateTreeNodeFormatting Formatting
+                                                 /*= EStateTreeNodeFormatting::Text*/) const
 {
 	return FText::FromString("<b>Face Towards Location</b>");
 }
@@ -136,7 +150,8 @@ FText FStateTreeFaceLocationTask::GetDescription(const FGuid& ID, FStateTreeData
 
 ////////////////////////////////////////////////////////////////////
 
-EStateTreeRunStatus FStateTreeSetRandomFloatTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+EStateTreeRunStatus FStateTreeSetRandomFloatTask::EnterState(FStateTreeExecutionContext& Context,
+                                                             const FStateTreeTransitionResult& Transition) const
 {
 	// get the instance data
 	FInstanceDataType& InstanceData = Context.GetInstanceData(*this);
@@ -148,7 +163,10 @@ EStateTreeRunStatus FStateTreeSetRandomFloatTask::EnterState(FStateTreeExecution
 }
 
 #if WITH_EDITOR
-FText FStateTreeSetRandomFloatTask::GetDescription(const FGuid& ID, FStateTreeDataView InstanceDataView, const IStateTreeBindingLookup& BindingLookup, EStateTreeNodeFormatting Formatting /*= EStateTreeNodeFormatting::Text*/) const
+FText FStateTreeSetRandomFloatTask::GetDescription(const FGuid& ID, FStateTreeDataView InstanceDataView,
+                                                   const IStateTreeBindingLookup& BindingLookup,
+                                                   EStateTreeNodeFormatting Formatting
+                                                   /*= EStateTreeNodeFormatting::Text*/) const
 {
 	return FText::FromString("<b>Set Random Float</b>");
 }
@@ -156,7 +174,8 @@ FText FStateTreeSetRandomFloatTask::GetDescription(const FGuid& ID, FStateTreeDa
 
 ////////////////////////////////////////////////////////////////////
 
-EStateTreeRunStatus FStateTreeShootAtTargetTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+EStateTreeRunStatus FStateTreeShootAtTargetTask::EnterState(FStateTreeExecutionContext& Context,
+                                                            const FStateTreeTransitionResult& Transition) const
 {
 	// get the instance data
 	FInstanceDataType& InstanceData = Context.GetInstanceData(*this);
@@ -167,7 +186,8 @@ EStateTreeRunStatus FStateTreeShootAtTargetTask::EnterState(FStateTreeExecutionC
 	return EStateTreeRunStatus::Running;
 }
 
-void FStateTreeShootAtTargetTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+void FStateTreeShootAtTargetTask::ExitState(FStateTreeExecutionContext& Context,
+                                            const FStateTreeTransitionResult& Transition) const
 {
 	// get the instance data
 	FInstanceDataType& InstanceData = Context.GetInstanceData(*this);
@@ -177,13 +197,17 @@ void FStateTreeShootAtTargetTask::ExitState(FStateTreeExecutionContext& Context,
 }
 
 #if WITH_EDITOR
-FText FStateTreeShootAtTargetTask::GetDescription(const FGuid& ID, FStateTreeDataView InstanceDataView, const IStateTreeBindingLookup& BindingLookup, EStateTreeNodeFormatting Formatting /*= EStateTreeNodeFormatting::Text*/) const
+FText FStateTreeShootAtTargetTask::GetDescription(const FGuid& ID, FStateTreeDataView InstanceDataView,
+                                                  const IStateTreeBindingLookup& BindingLookup,
+                                                  EStateTreeNodeFormatting Formatting
+                                                  /*= EStateTreeNodeFormatting::Text*/) const
 {
 	return FText::FromString("<b>Shoot at Target</b>");
 }
 #endif // WITH_EDITOR
 
-EStateTreeRunStatus FStateTreeSenseEnemiesTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+EStateTreeRunStatus FStateTreeSenseEnemiesTask::EnterState(FStateTreeExecutionContext& Context,
+                                                           const FStateTreeTransitionResult& Transition) const
 {
 	// get the instance data
 	FInstanceDataType& InstanceData = Context.GetInstanceData(*this);
@@ -214,10 +238,12 @@ EStateTreeRunStatus FStateTreeSenseEnemiesTask::EnterState(FStateTreeExecutionCo
 					bool bDirectLOS = false;
 
 					// calculate the direction of the stimulus
-					const FVector StimulusDir = (Stimulus.StimulusLocation - LambdaInstanceData->Character->GetActorLocation()).GetSafeNormal();
+					const FVector StimulusDir = (Stimulus.StimulusLocation - LambdaInstanceData->Character->
+						GetActorLocation()).GetSafeNormal();
 
 					// infer the angle from the dot product between the character facing and the stimulus direction
-					const float DirDot = FVector::DotProduct(StimulusDir, LambdaInstanceData->Character->GetActorForwardVector());
+					const float DirDot = FVector::DotProduct(StimulusDir,
+					                                         LambdaInstanceData->Character->GetActorForwardVector());
 					const float MaxDot = FMath::Cos(FMath::DegreesToRadians(LambdaInstanceData->DirectLineOfSightCone));
 
 					// is the direction within our perception cone?
@@ -231,8 +257,9 @@ EStateTreeRunStatus FStateTreeSenseEnemiesTask::EnterState(FStateTreeExecutionCo
 						FHitResult OutHit;
 
 						// we have direct line of sight if this trace is unobstructed
-						bDirectLOS = !LambdaInstanceData->Character->GetWorld()->LineTraceSingleByChannel(OutHit, LambdaInstanceData->Character->GetActorLocation(), SensedActor->GetActorLocation(), ECC_Visibility, QueryParams);
-
+						bDirectLOS = !LambdaInstanceData->Character->GetWorld()->LineTraceSingleByChannel(
+							OutHit, LambdaInstanceData->Character->GetActorLocation(), SensedActor->GetActorLocation(),
+							ECC_Visibility, QueryParams);
 					}
 
 					// check if we have a direct line of sight to the stimulus
@@ -247,15 +274,18 @@ EStateTreeRunStatus FStateTreeSenseEnemiesTask::EnterState(FStateTreeExecutionCo
 						// broadcast the see enemy delegate
 						StrongContext.BroadcastDelegate(LambdaInstanceData->OnSeeEnemyDelegate);
 
-					// no direct line of sight to target
-					} else {
-
+						// no direct line of sight to target
+					}
+					else
+					{
 						// if we already have a target, ignore the partial sense and keep on them
 						if (!IsValid(LambdaInstanceData->TargetActor))
 						{
 							// scale the last stimulus by time elapsed so we phase it out over time
-							const float LastStimulusTime = LambdaInstanceData->Character->GetWorld()->GetTimeSeconds() - LambdaInstanceData->LastStimulusTime;
-							const float ScaledStimulus = LambdaInstanceData->LastStimulusStrength / FMath::Max(LastStimulusTime, 1.0f);
+							const float LastStimulusTime = LambdaInstanceData->Character->GetWorld()->GetTimeSeconds() -
+								LambdaInstanceData->LastStimulusTime;
+							const float ScaledStimulus = LambdaInstanceData->LastStimulusStrength / FMath::Max(
+								LastStimulusTime, 1.0f);
 
 							// is this stimulus stronger?
 							if (Stimulus.Strength > ScaledStimulus)
@@ -264,7 +294,8 @@ EStateTreeRunStatus FStateTreeSenseEnemiesTask::EnterState(FStateTreeExecutionCo
 								LambdaInstanceData->LastStimulusStrength = Stimulus.Strength;
 
 								// update the stimulus time
-								LambdaInstanceData->LastStimulusTime = LambdaInstanceData->Character->GetWorld()->GetTimeSeconds();
+								LambdaInstanceData->LastStimulusTime = LambdaInstanceData->Character->GetWorld()->
+									GetTimeSeconds();
 
 								// set the investigate location
 								LambdaInstanceData->InvestigateLocation = Stimulus.StimulusLocation;
@@ -297,7 +328,7 @@ EStateTreeRunStatus FStateTreeSenseEnemiesTask::EnterState(FStateTreeExecutionCo
 				{
 					bForget = true;
 				}
-				else 
+				else
 				{
 					// are we forgetting about a partial sense while we have no target?
 					if (!IsValid(LambdaInstanceData->TargetActor))
@@ -325,7 +356,8 @@ EStateTreeRunStatus FStateTreeSenseEnemiesTask::EnterState(FStateTreeExecutionCo
 	return EStateTreeRunStatus::Running;
 }
 
-void FStateTreeSenseEnemiesTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+void FStateTreeSenseEnemiesTask::ExitState(FStateTreeExecutionContext& Context,
+                                           const FStateTreeTransitionResult& Transition) const
 {
 	// get the instance data
 	FInstanceDataType& InstanceData = Context.GetInstanceData(*this);
@@ -336,7 +368,10 @@ void FStateTreeSenseEnemiesTask::ExitState(FStateTreeExecutionContext& Context, 
 }
 
 #if WITH_EDITOR
-FText FStateTreeSenseEnemiesTask::GetDescription(const FGuid& ID, FStateTreeDataView InstanceDataView, const IStateTreeBindingLookup& BindingLookup, EStateTreeNodeFormatting Formatting /*= EStateTreeNodeFormatting::Text*/) const
+FText FStateTreeSenseEnemiesTask::GetDescription(const FGuid& ID, FStateTreeDataView InstanceDataView,
+                                                 const IStateTreeBindingLookup& BindingLookup,
+                                                 EStateTreeNodeFormatting Formatting
+                                                 /*= EStateTreeNodeFormatting::Text*/) const
 {
 	return FText::FromString("<b>Sense Enemies</b>");
 }

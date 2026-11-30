@@ -14,9 +14,8 @@ UCLASS()
 class AMyFpsCameraManager : public APlayerCameraManager
 {
 	GENERATED_BODY()
-	
-public:
 
+public:
 	/** Constructor */
 	AMyFpsCameraManager();
 };

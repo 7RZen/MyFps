@@ -16,9 +16,8 @@ UCLASS(abstract)
 class MYFPS_API UHorrorUI : public UUserWidget
 {
 	GENERATED_BODY()
-	
-public:
 
+public:
 	/** Sets up delegate listeners for the passed character */
 	void SetupCharacter(AHorrorCharacter* HorrorCharacter);
 
@@ -31,7 +30,6 @@ public:
 	void OnSprintStateChanged(bool bSprinting);
 
 protected:
-
 	/** Passes control to Blueprint to update the sprint meter widgets */
 	UFUNCTION(BlueprintImplementableEvent, Category="Horror", meta = (DisplayName = "Sprint Meter Updated"))
 	void BP_SprintMeterUpdated(float Percent);

@@ -13,21 +13,17 @@ UCLASS(abstract)
 class MYFPS_API AHorrorGameMode : public AGameModeBase
 {
 	GENERATED_BODY()
-	
-public:
 
+public:
 	/** Constructor */
 	AHorrorGameMode();
 
 protected:
-
 	/** Initialization */
 	virtual void BeginPlay() override;
 
 	/** Assigns a PlayerStart to a specific player */
 	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
-
-protected:
 
 	/** Determines how many local players should be spawned on game start */
 	UPROPERTY(EditDefaultsOnly, Category="Local Multiplayer", meta = (ClampMin = 1, ClampMax = 4))

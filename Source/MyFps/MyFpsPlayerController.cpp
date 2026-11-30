@@ -20,7 +20,7 @@ void AMyFpsPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 
-	
+
 	// only spawn touch controls on local player controllers
 	if (IsLocalPlayerController() && ShouldUseTouchControls())
 	{
@@ -31,13 +31,11 @@ void AMyFpsPlayerController::BeginPlay()
 		{
 			// add the controls to the player screen
 			MobileControlsWidget->AddToPlayerScreen(0);
-
-		} else {
-
-			UE_LOG(LogMyFps, Error, TEXT("Could not spawn mobile controls widget."));
-
 		}
-
+		else
+		{
+			UE_LOG(LogMyFps, Error, TEXT("Could not spawn mobile controls widget."));
+		}
 	}
 }
 
@@ -49,7 +47,8 @@ void AMyFpsPlayerController::SetupInputComponent()
 	if (IsLocalPlayerController())
 	{
 		// Add Input Mapping Context
-		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
+		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<
+			UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
 		{
 			for (UInputMappingContext* CurrentContext : DefaultMappingContexts)
 			{
@@ -66,7 +65,6 @@ void AMyFpsPlayerController::SetupInputComponent()
 			}
 		}
 	}
-	
 }
 
 bool AMyFpsPlayerController::ShouldUseTouchControls() const

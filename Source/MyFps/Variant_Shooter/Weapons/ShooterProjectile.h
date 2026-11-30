@@ -18,7 +18,7 @@ UCLASS(abstract)
 class MYFPS_API AShooterProjectile : public AActor
 {
 	GENERATED_BODY()
-	
+
 	/** Provides collision detection for the projectile */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	USphereComponent* CollisionComponent;
@@ -31,7 +31,6 @@ class MYFPS_API AShooterProjectile : public AActor
 	TWeakObjectPtr<UPrimitiveComponent> MovementIgnoredShooterRoot;
 
 protected:
-
 	/** Loudness of the AI perception noise done by this projectile on hit */
 	UPROPERTY(EditAnywhere, Category="Projectile|Noise", meta = (ClampMin = 0, ClampMax = 100))
 	float NoiseLoudness = 3.0f;
@@ -66,7 +65,7 @@ protected:
 
 	/** Max distance for actors to be affected by explosion damage */
 	UPROPERTY(EditAnywhere, Category="Projectile|Explosion", meta = (ClampMin = 0, ClampMax = 5000, Units = "cm"))
-	float ExplosionRadius = 500.0f;	
+	float ExplosionRadius = 500.0f;
 
 	/** If true, this projectile has already hit another surface */
 	bool bHit = false;
@@ -78,13 +77,11 @@ protected:
 	/** Timer to handle deferred destruction of this projectile */
 	FTimerHandle DestructionTimer;
 
-public:	
-
+public:
 	/** Constructor */
 	AShooterProjectile();
 
 protected:
-	
 	/** Gameplay initialization */
 	virtual void BeginPlay() override;
 
@@ -92,15 +89,16 @@ protected:
 	virtual void EndPlay(EEndPlayReason::Type EndPlayReason) override;
 
 	/** Handles collision */
-	virtual void NotifyHit(class UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp, bool bSelfMoved, FVector HitLocation, FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit) override;
-
-protected:
+	virtual void NotifyHit(class UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp,
+	                       bool bSelfMoved, FVector HitLocation, FVector HitNormal, FVector NormalImpulse,
+	                       const FHitResult& Hit) override;
 
 	/** Looks up actors within the explosion radius and damages them */
 	void ExplosionCheck(const FVector& ExplosionCenter);
 
 	/** Processes a projectile hit for the given actor */
-	void ProcessHit(AActor* HitActor, UPrimitiveComponent* HitComp, const FVector& HitLocation, const FVector& HitDirection);
+	void ProcessHit(AActor* HitActor, UPrimitiveComponent* HitComp, const FVector& HitLocation,
+	                const FVector& HitDirection);
 
 	/** Passes control to Blueprint to implement any effects on hit. */
 	UFUNCTION(BlueprintImplementableEvent, Category="Projectile", meta = (DisplayName = "On Projectile Hit"))
@@ -110,8 +108,6 @@ protected:
 	void OnDeferredDestruction();
 
 public:
-
 	/** Sets the noise tag to use when generating AI perception noise on impact */
 	void SetNoiseTag(const FName& Tag);
-
 };
