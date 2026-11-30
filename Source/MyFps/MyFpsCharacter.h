@@ -110,14 +110,15 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Slide", meta=(ClampMin="1", Units="cm/s"))
 	float SlideExitSpeed = 180.0f;
 
+	// Stretch slide time and reduce both braking terms equally for 50% more travel at the same entry speed.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Slide", meta=(ClampMin="0.01", Units="s"))
-	float SlideDuration = 1.1f;
+	float SlideDuration = 1.65f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Slide", meta=(ClampMin="0"))
-	float SlideGroundFriction = 0.5f;
+	float SlideGroundFriction = 0.5f / 1.5f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Slide", meta=(ClampMin="1"))
-	float SlideBrakingDeceleration = 350.0f;
+	float SlideBrakingDeceleration = 350.0f / 1.5f;
 
 	UFUNCTION(BlueprintCallable, Category="Movement")
 	void SetTacticalSprint(bool bHeld);

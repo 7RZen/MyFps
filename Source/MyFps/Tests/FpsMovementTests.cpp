@@ -388,6 +388,53 @@ bool FFpsStanceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsSlideDistanceTest, "MyFps.Movement.SlideDistanceIncrease",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsSlideDistanceTest::RunTest(const FString& Parameters)
+{
+	auto MeasureSlide = [this](float EntrySpeed, float FrameTime, bool bPreviousTuning)
+	{
+		FpsMovementTests::FMovementWorld Fixture;
+		if (!Fixture.ValidatePhysicsFixture(*this)) { return 0.0; }
+		AMyFpsCharacter* Character = Fixture.Character;
+		if (bPreviousTuning)
+		{
+			Character->SlideDuration = 1.1f;
+			Character->SlideGroundFriction = 0.5f;
+			Character->SlideBrakingDeceleration = 350.0f;
+		}
+		UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+		Movement->Velocity = FVector(EntrySpeed, 0, 0);
+		const FVector Start = Character->GetActorLocation();
+		if (!TestTrue(TEXT("Grounded run/sprint slide starts"), Character->TryStartSlide())) { return 0.0; }
+		TestTrue(TEXT("Slide tuning preserves entry speed"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), EntrySpeed, 0.01f));
+		int32 Frames = 0;
+		while (Character->GetMovementStance() == EFpsMovementStance::Sliding && Frames * FrameTime < 4.0f)
+		{
+			Movement->TickComponent(FrameTime, LEVELTICK_All, nullptr);
+			++Frames;
+		}
+		TestTrue(TEXT("Uninterrupted slide still ends naturally"), Character->GetMovementStance() != EFpsMovementStance::Sliding);
+		return FVector::Dist2D(Start, Character->GetActorLocation());
+	};
+	for (float EntrySpeed : {600.0f, 900.0f})
+	{
+		for (float FrameRate : {30.0f, 60.0f, 120.0f})
+		{
+			const double PreviousDistance = MeasureSlide(EntrySpeed, 1.0f / FrameRate, true);
+			const double ExtendedDistance = MeasureSlide(EntrySpeed, 1.0f / FrameRate, false);
+			if (!TestTrue(TEXT("Both slide profiles produce real displacement"), PreviousDistance > 0 && ExtendedDistance > 0)) { return false; }
+			const double Ratio = ExtendedDistance / PreviousDistance;
+			AddInfo(FString::Printf(TEXT("Slide at %.0f cm/s, %.0f FPS: previous %.2f cm, extended %.2f cm (%.4fx)"),
+				EntrySpeed, FrameRate, PreviousDistance, ExtendedDistance, Ratio));
+			TestTrue(TEXT("Actual default Blueprint slide travels 50% farther, allowing frame-boundary exits"),
+				FMath::IsNearlyEqual(Ratio, 1.5, 0.02));
+		}
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsSlideTest, "MyFps.Movement.SlideMomentumAndExits",
                                  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -425,13 +472,14 @@ bool FFpsSlideTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Low speed exits slide"), Character->GetMovementStance() != EFpsMovementStance::Sliding);
 	CheckRestored();
 
+	const float DefaultSlideDuration = Character->SlideDuration;
 	Character->SlideDuration = 0.15f;
 	Movement->Velocity = FVector(800, 0, 0);
 	TestTrue(TEXT("Duration slide starts"), Character->TryStartSlide());
 	Fixture.Step(0.2f);
 	TestTrue(TEXT("Duration bounded"), Character->GetMovementStance() != EFpsMovementStance::Sliding);
 	CheckRestored();
-	Character->SlideDuration = 1.1f;
+	Character->SlideDuration = DefaultSlideDuration;
 	Movement->Velocity = FVector(800, 0, 0);
 	TestTrue(TEXT("Air-exit slide starts"), Character->TryStartSlide());
 	Movement->SetMovementMode(MOVE_Falling);
