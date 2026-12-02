@@ -967,7 +967,8 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 		TestTrue(
 			TEXT("Weapon owner and instigator are the player"),
 			Weapon->GetOwner() == Character && Weapon->GetInstigator() == Character);
-		TestTrue(TEXT("Startup infinite ammo policy"), Weapon->HasInfiniteAmmo());
+		TestTrue(TEXT("Startup finite clips with infinite reserves"),
+		         Weapon->UsesManualMagazineReload() && Weapon->HasInfiniteReserveAmmo());
 		TestEqual(TEXT("Only rifle is full-auto"), Weapon->IsFullAuto(), Slot == 1);
 		Character->AddWeaponClass(Character->StartingWeaponClasses[Slot]);
 		Fixture.Key(Keys[Slot], true);
@@ -1071,7 +1072,7 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 	Character->GetFirstPersonCameraComponent()->GetCameraView(0, AimView);
 
 	// Both semi-auto weapons: no delayed shot from an early press, no repeats
-	// on hold, and actual shots beyond their library magazine size.
+	// on hold, and finite clips which remain empty until a timed manual reload.
 	for (int32 Slot : {0, 2})
 	{
 		Fixture.Key(EKeys::LeftMouseButton, false);
@@ -1088,7 +1089,8 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Semi repeated/early press cannot bypass cooldown"), Recorder.Shots.Num(), Before + 1);
 		Fixture.WeaponStep(Rate * 2.2f);
 		TestEqual(TEXT("Early semi press is not queued and hold does not repeat"), Recorder.Shots.Num(), Before + 1);
-		for (int32 Shot = 0; Shot <= Weapon->GetMagazineSize(); ++Shot)
+		const int32 Remaining = Weapon->GetBulletCount();
+		for (int32 Shot = 0; Shot < Remaining; ++Shot)
 		{
 			Fixture.Key(EKeys::LeftMouseButton, false);
 			Fixture.WeaponStep(Rate * 1.2f);
@@ -1096,8 +1098,15 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 			Fixture.Key(EKeys::LeftMouseButton, true);
 			TestEqual(TEXT("Semi release/repress after cooldown fires"), Recorder.Shots.Num(), ShotCount + 1);
 		}
-		TestEqual(TEXT("Semi infinite count survives more than a magazine"), Weapon->GetBulletCount(),
-		          Weapon->GetMagazineSize());
+		TestEqual(TEXT("Semi consumes exactly a magazine"), Weapon->GetBulletCount(), 0);
+		Fixture.Key(EKeys::LeftMouseButton, false);
+		const int32 EmptyCount = Recorder.Shots.Num();
+		Weapon->StartFiring();
+		Fixture.WeaponStep(Rate * 1.2f);
+		TestEqual(TEXT("Direct empty weapon cannot fire or auto-refill"), Recorder.Shots.Num(), EmptyCount);
+		TestTrue(TEXT("Manual reload begins"), Weapon->StartReload());
+		Fixture.WeaponStep(Weapon->GetReloadTime() + 0.02f);
+		TestEqual(TEXT("Manual reload fills capacity"), Weapon->GetBulletCount(), Weapon->GetMagazineSize());
 	}
 	Fixture.Key(EKeys::LeftMouseButton, false);
 	Fixture.Key(EKeys::Two, true);
@@ -1109,10 +1118,8 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Rifle starts immediately"), Recorder.Shots.Num(), BeforeAuto + 1);
 	Character->DoStartFiring();
 	Fixture.WeaponStep(RifleRate * (Rifle->GetMagazineSize() + 3) + 0.05f);
-	TestTrue(
-		TEXT("Held rifle actually fires beyond a magazine"),
-		Recorder.Shots.Num() - BeforeAuto > Rifle->GetMagazineSize());
-	TestEqual(TEXT("Rifle infinite ammo count unchanged"), Rifle->GetBulletCount(), Rifle->GetMagazineSize());
+	TestEqual(TEXT("Held rifle stops at magazine capacity"), Recorder.Shots.Num() - BeforeAuto, Rifle->GetMagazineSize());
+	TestEqual(TEXT("Rifle remains empty"), Rifle->GetBulletCount(), 0);
 	for (int32 Shot = BeforeAuto + 1; Shot < Recorder.Shots.Num(); ++Shot)
 	{
 		TestTrue(TEXT("Actual auto shot times respect library refire rate"),
@@ -1122,6 +1129,8 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 	const int32 AfterRelease = Recorder.Shots.Num();
 	Fixture.WeaponStep(RifleRate * 2.2f);
 	TestEqual(TEXT("Release clears full-auto timer"), Recorder.Shots.Num(), AfterRelease);
+	TestTrue(TEXT("Rifle reload begins"), Rifle->StartReload());
+	Fixture.WeaponStep(Rifle->GetReloadTime() + 0.02f);
 
 	// Early auto re-press schedules the REMAINING cooldown, never the elapsed time.
 	Fixture.Key(EKeys::LeftMouseButton, true);
@@ -1134,6 +1143,14 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 	Fixture.WeaponStep(RifleRate * 0.6f + 0.02f);
 	TestTrue(TEXT("Auto timer fires after remaining cooldown"), Recorder.Shots.Num() > EarlyAuto);
 	Fixture.Key(EKeys::LeftMouseButton, false);
+	// Only this weapon opts out, validating the untouched template's legacy policies.
+	Rifle->SetManualMagazineReload(false);
+	Rifle->SetInfiniteAmmo(true);
+	const int32 InfiniteBefore = Rifle->GetBulletCount();
+	Fixture.WeaponStep(RifleRate * 1.2f);
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	TestEqual(TEXT("Legacy unlimited shots do not consume"), Rifle->GetBulletCount(), InfiniteBefore);
 	Rifle->SetInfiniteAmmo(false);
 	Fixture.WeaponStep(RifleRate * 1.2f);
 	const int32 FiniteBefore = Rifle->GetBulletCount();
@@ -1141,6 +1158,400 @@ bool FFpsWeaponLoadoutTest::RunTest(const FString& Parameters)
 	Fixture.Key(EKeys::LeftMouseButton, false);
 	TestEqual(TEXT("Opt-out preserves template finite consumption/auto-refill"),
 	          Rifle->GetBulletCount(), FiniteBefore > 1 ? FiniteBefore - 1 : Rifle->GetMagazineSize());
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	Fixture.WeaponStep(RifleRate * (Rifle->GetMagazineSize() + 1));
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	TestTrue(TEXT("Legacy finite weapons still auto-refill"), Rifle->GetBulletCount() > 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsReloadGestureTest, "MyFps.Weapons.ReloadAmmo.GestureAndTimedMagazines",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsReloadGestureTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = CastChecked<AArmedFpsCharacter>(Fixture.Character);
+	Fixture.RebuildInputMappings();
+	FShotRecorder Recorder(Fixture.World);
+	AShooterWeapon* Pistol = Character->GetEquippedWeapon();
+	Fixture.Controller->SetControlRotation(FRotator(45, 0, 0));
+	FMinimalViewInfo View;
+	Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	const int32 Used = Pistol->GetBulletCount();
+	TestEqual(TEXT("Real pistol shot consumes one"), Used, Pistol->GetMagazineSize() - 1);
+	const float NormalReload = Pistol->GetReloadTime();
+	Fixture.Key(EKeys::R, true);
+	Fixture.WeaponStep(0.1f);
+	TestFalse(TEXT("R Started does not reload"), Pistol->IsReloading());
+	Fixture.Key(EKeys::R, false);
+	TestTrue(TEXT("Short physical R release starts reload"), Pistol->IsReloading());
+	const float Remaining = Pistol->GetReloadRemainingTime();
+	Fixture.Key(EKeys::R, true);
+	Fixture.WeaponStep(0.1f);
+	Fixture.Key(EKeys::R, false);
+	TestTrue(TEXT("Busy short tap never restarts timer"), Pistol->GetReloadRemainingTime() < Remaining - 0.08f);
+	Fixture.WeaponStep(NormalReload - 0.2f);
+	TestEqual(TEXT("No ammo before normal timer boundary"), Pistol->GetBulletCount(), Used);
+	// Pressing during reload must not resume on completion or queue a shot.
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	Pistol->StartFiring();
+	Fixture.WeaponStep(0.15f);
+	TestFalse(TEXT("Normal reload completes on real world timer"), Pistol->IsReloading());
+	TestEqual(TEXT("Normal reload fills exact capacity"), Pistol->GetBulletCount(), Pistol->GetMagazineSize());
+	TestEqual(TEXT("Busy trigger never fires automatically"), Recorder.Shots.Num(), 1);
+	Character->DoStartFiring();
+	TestEqual(TEXT("Completion samples held trigger"), Recorder.Shots.Num(), 1);
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	TestEqual(TEXT("Fresh release/repress works"), Recorder.Shots.Num(), 2);
+	TestTrue(TEXT("Second normal reload begins"), Pistol->StartReload());
+	Fixture.Key(EKeys::R, true);
+	Fixture.WeaponStep(Character->AmmoToggleHoldTime - 0.02f);
+	TestTrue(TEXT("Below threshold still normal and reloading"),
+	         Pistol->GetAmmoType() == EShooterAmmoType::Normal && Pistol->IsReloading());
+	Fixture.WeaponStep(0.04f);
+	TestTrue(TEXT("Threshold toggles immediately and cancels reload"),
+	         Pistol->GetAmmoType() == EShooterAmmoType::Explosive && !Pistol->IsReloading());
+	const int32 BeforeHold = Pistol->GetBulletCount();
+	Fixture.WeaponStep(Character->AmmoToggleHoldTime * 2);
+	Fixture.Key(EKeys::R, false);
+	TestTrue(TEXT("Long release does not reload or toggle again"),
+	         Pistol->GetAmmoType() == EShooterAmmoType::Explosive && !Pistol->IsReloading());
+	TestEqual(TEXT("Mode never refills magazine"), Pistol->GetBulletCount(), BeforeHold);
+	TestTrue(TEXT("Explosive timed reload begins"), Pistol->StartReload());
+	Fixture.WeaponStep(NormalReload + 0.05f);
+	TestTrue(TEXT("Explosive reload still busy after normal duration"), Pistol->IsReloading());
+	TestEqual(TEXT("Explosive clip not filled early"), Pistol->GetBulletCount(), BeforeHold);
+	Fixture.WeaponStep(NormalReload - 0.1f);
+	TestTrue(TEXT("Explosive waits until twice base duration"), Pistol->IsReloading());
+	Fixture.WeaponStep(0.1f);
+	TestEqual(TEXT("Explosive reload fills at twice duration"), Pistol->GetBulletCount(), Pistol->GetMagazineSize());
+	TestFalse(TEXT("Full magazine cannot start reload"), Pistol->StartReload());
+	Fixture.Key(EKeys::R, true);
+	Fixture.WeaponStep(Character->AmmoToggleHoldTime + 0.02f);
+	Fixture.Key(EKeys::R, false);
+	TestTrue(TEXT("Full magazine long hold still toggles back exactly once"),
+	         Pistol->GetAmmoType() == EShooterAmmoType::Normal && !Pistol->IsReloading());
+	TestEqual(TEXT("No compounding normal reload baseline"), Pistol->GetReloadTime(), NormalReload);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsReloadLifecycleTest, "MyFps.Weapons.ReloadAmmo.CancellationAndSelection",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsReloadLifecycleTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = CastChecked<AArmedFpsCharacter>(Fixture.Character);
+	Fixture.RebuildInputMappings();
+	AShooterWeapon* Pistol = Character->GetEquippedWeapon();
+	UInputMappingContext* Context = GetWeaponContext(Character);
+	UEnhancedPlayerInput* Input = CastChecked<UEnhancedPlayerInput>(Fixture.Controller->PlayerInput);
+	UEnhancedInputLocalPlayerSubsystem* Subsystem = Fixture.LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+	Fixture.Controller->SetControlRotation(FRotator(45, 0, 0));
+	FMinimalViewInfo View;
+	Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	const int32 Used = Pistol->GetBulletCount();
+	auto Start = [&]()
+	{
+		Fixture.Key(EKeys::R, false);
+		Fixture.Key(EKeys::R, true);
+		Fixture.WeaponStep(0.05f);
+		Fixture.Key(EKeys::R, false);
+		TestTrue(TEXT("Cancellation case starts a real reload"), Pistol->IsReloading());
+	};
+	auto Canceled = [&](const TCHAR* Label)
+	{
+		Fixture.WeaponStep(Pistol->GetReloadTime() + 0.1f);
+		TestFalse(Label, Pistol->IsReloading());
+		TestEqual(TEXT("Canceled reload never grants background ammo"), Pistol->GetBulletCount(), Used);
+	};
+	Start();
+	Character->SelectWeaponSlot(1);
+	Canceled(TEXT("Switch cancels reload"));
+	Character->SelectWeaponSlot(0);
+	Start();
+	Character->SetWeaponHolstered(true);
+	Canceled(TEXT("Holster cancels reload"));
+	Character->SetWeaponHolstered(false);
+	Start();
+	FCoreDelegates::ApplicationWillDeactivateDelegate.Broadcast();
+	Canceled(TEXT("Focus loss cancels reload"));
+	Start();
+	FCoreDelegates::ApplicationWillEnterBackgroundDelegate.Broadcast();
+	Canceled(TEXT("Background cancels reload"));
+	Start();
+	Input->FlushPressedKeys();
+	Canceled(TEXT("Input flush cancels even with released R"));
+	Start();
+	Character->DisableInput(Fixture.Controller);
+	Canceled(TEXT("DisableInput cancels reload"));
+	Character->EnableInput(Fixture.Controller);
+	Start();
+	Fixture.Controller->SetIgnoreMoveInput(true);
+	Canceled(TEXT("Ignored movement cancels reload"));
+	Fixture.Controller->ResetIgnoreMoveInput();
+	Start();
+	Fixture.RebuildInputMappings();
+	Canceled(TEXT("Mapping rebuild cancels reload"));
+	Start();
+	FModifyContextOptions Options;
+	Options.bForceImmediately = true;
+	Subsystem->RemoveMappingContext(Context, Options);
+	Canceled(TEXT("Mapping removal cancels reload"));
+	Character->PawnClientRestart();
+	Fixture.RebuildInputMappings();
+	// Held gestures have an exact weak weapon snapshot and a fresh-release gate.
+	Fixture.Key(EKeys::R, true);
+	Fixture.WeaponStep(0.1f);
+	Character->SelectWeaponSlot(1);
+	Fixture.WeaponStep(Character->AmmoToggleHoldTime + 0.1f);
+	Fixture.Key(EKeys::R, false);
+	TestTrue(TEXT("Held R across switch cannot act on either weapon"),
+	         Pistol->GetAmmoType() == EShooterAmmoType::Normal
+	         && Character->GetEquippedWeapon()->GetAmmoType() == EShooterAmmoType::Normal
+	         && !Character->GetEquippedWeapon()->IsReloading());
+	Fixture.Key(EKeys::R, true);
+	Fixture.WeaponStep(Character->AmmoToggleHoldTime + 0.05f);
+	Fixture.Key(EKeys::R, false);
+	AShooterWeapon* Rifle = Character->GetEquippedWeapon();
+	TestTrue(TEXT("Fresh full rifle long hold toggles"), Rifle->GetAmmoType() == EShooterAmmoType::Explosive);
+	Character->SelectWeaponSlot(0);
+	TestTrue(TEXT("Pistol remembers normal and consumed clip"),
+	         Pistol->GetAmmoType() == EShooterAmmoType::Normal && Pistol->GetBulletCount() == Used);
+	Character->SelectWeaponSlot(1);
+	TestTrue(TEXT("Rifle remembers explosive across selection"), Rifle->GetAmmoType() == EShooterAmmoType::Explosive);
+	Character->SelectWeaponSlot(0);
+	Fixture.Key(EKeys::R, true);
+	Fixture.WeaponStep(0.1f);
+	TestTrue(TEXT("Separate R Canceled binding exists"), SendCanceledEvent(Character, Context, EKeys::R));
+	Fixture.WeaponStep(Character->AmmoToggleHoldTime + 0.1f);
+	Fixture.Key(EKeys::R, false);
+	TestTrue(TEXT("Canceled R is never a short tap or delayed toggle"),
+	         !Pistol->IsReloading() && Pistol->GetAmmoType() == EShooterAmmoType::Normal);
+	Fixture.Key(EKeys::R, true);
+	Fixture.WeaponStep(0.1f);
+	Input->FlushPressedKeys();
+	Fixture.WeaponStep(Character->AmmoToggleHoldTime + 0.1f);
+	Fixture.Key(EKeys::R, false);
+	TestTrue(TEXT("Flush Completed cannot synthesize a reload/toggle"), !Pistol->IsReloading()
+	         && Pistol->GetAmmoType() == EShooterAmmoType::Normal);
+	Start();
+	Fixture.Controller->UnPossess();
+	Canceled(TEXT("Unpossess cancels reload"));
+	Fixture.Controller->Possess(Character);
+	Character->PawnClientRestart();
+	Fixture.RebuildInputMappings();
+	Start();
+	Character->TakeDamage(100000, FDamageEvent(), nullptr, nullptr);
+	Canceled(TEXT("Death cancels reload"));
+	Fixture.Key(EKeys::R, true);
+	Fixture.WeaponStep(1);
+	Fixture.Key(EKeys::R, false);
+	TestTrue(TEXT("Dead input never toggles"), Pistol->GetAmmoType() == EShooterAmmoType::Normal);
+	Character->Destroy();
+	Fixture.WeaponStep(4.1f);
+	{
+		FMovementWorld Teardown;
+		if (!Teardown.ValidatePhysicsFixture(*this)) { return false; }
+		AArmedFpsCharacter* Pawn = CastChecked<AArmedFpsCharacter>(Teardown.Character);
+		Teardown.RebuildInputMappings();
+		TWeakObjectPtr<AShooterWeapon> Weapon = Pawn->GetEquippedWeapon();
+		Teardown.Key(EKeys::LeftMouseButton, true);
+		Teardown.Key(EKeys::LeftMouseButton, false);
+		TestTrue(TEXT("EndPlay case has a pending real reload"), Weapon->StartReload());
+		Pawn->Destroy();
+		Teardown.WeaponStep(4.1f);
+		TestFalse(TEXT("EndPlay destroys weapon and clears pending reload timer"), Weapon.IsValid());
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsAmmoRefireTest, "MyFps.Weapons.ReloadAmmo.ActualShotIntervals",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsAmmoRefireTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = CastChecked<AArmedFpsCharacter>(Fixture.Character);
+	Fixture.RebuildInputMappings();
+	FShotRecorder Recorder(Fixture.World);
+	Fixture.Controller->SetControlRotation(FRotator(45, 0, 0));
+	FMinimalViewInfo View;
+	Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+	Character->SelectWeaponSlot(1);
+	AShooterWeapon* Rifle = Character->GetEquippedWeapon();
+	const float BaseInterval = Rifle->GetClass()->GetDefaultObject<AShooterWeapon>()->GetRefireRate();
+	TestEqual(TEXT("Actual library rifle normal interval"), BaseInterval, 0.1f);
+	auto PreciseStep = [&](float Seconds)
+	{
+		const int32 Frames = FMath::CeilToInt(Seconds * 1000);
+		for (int32 Frame = 0; Frame < Frames; ++Frame) { Fixture.WeaponStep(Seconds / Frames); }
+	};
+	for (int32 Mode = 0; Mode < 2; ++Mode)
+	{
+		const float Interval = BaseInterval * (Mode ? 0.5f : 1.0f);
+		const int32 Begin = Recorder.Shots.Num();
+		Fixture.Key(EKeys::LeftMouseButton, true);
+		PreciseStep(Interval * 3.5f);
+		Fixture.Key(EKeys::LeftMouseButton, false);
+		AddInfo(FString::Printf(TEXT("Rifle mode %d burst shots %d interval %.9f"), Mode, Recorder.Shots.Num() - Begin, Interval));
+		TestTrue(TEXT("Actual rifle automatic burst"), Recorder.Shots.Num() >= Begin + 4);
+		for (int32 Shot = Begin + 1; Shot < Recorder.Shots.Num(); ++Shot)
+		{
+			const double Spacing = Recorder.Shots[Shot].Time - Recorder.Shots[Shot - 1].Time;
+			AddInfo(FString::Printf(TEXT("Rifle mode %d measured spacing %.9f at %.9f"), Mode, Spacing, Recorder.Shots[Shot].Time));
+			TestTrue(TEXT("Measured rifle interval normal .1 / explosive .05"),
+			         Spacing >= Interval - 0.0001 && Spacing <= Interval + 0.0021);
+		}
+		if (!Mode)
+		{
+			// Toggle stops active auto and gates the still-held physical trigger.
+			Fixture.WeaponStep(BaseInterval);
+			Fixture.Key(EKeys::LeftMouseButton, true);
+			TestTrue(TEXT("Rifle toggles while firing"), Rifle->ToggleAmmoType());
+			const int32 StoppedCount = Recorder.Shots.Num();
+			Fixture.WeaponStep(0.15f);
+			Character->DoStartFiring();
+			TestEqual(TEXT("Mode toggle never inherits held auto trigger"), Recorder.Shots.Num(), StoppedCount);
+			Fixture.Key(EKeys::LeftMouseButton, false);
+		}
+	}
+	for (int32 Slot : {0, 2})
+	{
+		Character->SelectWeaponSlot(Slot);
+		AShooterWeapon* Weapon = Character->GetEquippedWeapon();
+		const float Base = Weapon->GetRefireRate();
+		for (int32 Mode = 0; Mode < 2; ++Mode)
+		{
+			if (Mode) { Weapon->ToggleAmmoType(); }
+			const float Interval = Base * (Mode ? 0.5f : 1);
+			Fixture.WeaponStep(Base + 0.02f);
+			const int32 Before = Recorder.Shots.Num();
+			Fixture.Key(EKeys::LeftMouseButton, true);
+			Fixture.Key(EKeys::LeftMouseButton, false);
+			Fixture.WeaponStep(Interval * 0.4f);
+			Fixture.Key(EKeys::LeftMouseButton, true);
+			Fixture.WeaponStep(Interval);
+			TestEqual(TEXT("Early semi re-press never queues or repeats"), Recorder.Shots.Num(), Before + 1);
+			Fixture.Key(EKeys::LeftMouseButton, false);
+			Fixture.Key(EKeys::LeftMouseButton, true);
+			Fixture.Key(EKeys::LeftMouseButton, false);
+			TestEqual(TEXT("Fresh semi after effective cooldown fires"), Recorder.Shots.Num(), Before + 2);
+			TestTrue(TEXT("Measured semi respects effective interval"),
+			         Recorder.Shots.Last().Time - Recorder.Shots[Before].Time >= Interval);
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsAmmoDamageTest, "MyFps.Weapons.ReloadAmmo.RealImpactDamageAndSnapshot",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsAmmoDamageTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = CastChecked<AArmedFpsCharacter>(Fixture.Character);
+	Fixture.RebuildInputMappings();
+	FShotRecorder Recorder(Fixture.World);
+	const FFloatProperty* Damage = FindFProperty<FFloatProperty>(AShooterProjectile::StaticClass(), TEXT("HitDamage"));
+	const FFloatProperty* Radius = FindFProperty<FFloatProperty>(AShooterProjectile::StaticClass(), TEXT("ExplosionRadius"));
+	const FBoolProperty* DamageOwner = FindFProperty<FBoolProperty>(AShooterProjectile::StaticClass(), TEXT("bDamageOwner"));
+	if (!Damage || !Radius || !DamageOwner) { return false; }
+	Fixture.Controller->SetControlRotation(FRotator(35, 0, 0));
+	FMinimalViewInfo View;
+	Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+	for (int32 Slot = 0; Slot < 3; ++Slot)
+	{
+		Character->SelectWeaponSlot(Slot);
+		AShooterWeapon* Weapon = Character->GetEquippedWeapon();
+		for (int32 Mode = 0; Mode < 2; ++Mode)
+		{
+			Fixture.WeaponStep(Weapon->GetRefireRate() + 0.02f);
+			const int32 Before = Recorder.Shots.Num();
+			Fixture.Key(EKeys::LeftMouseButton, true);
+			Fixture.Key(EKeys::LeftMouseButton, false);
+			if (!TestEqual(TEXT("Damage case uses real weapon spawn"), Recorder.Shots.Num(), Before + 1)) { return false; }
+			AShooterProjectile* Projectile = Recorder.Shots.Last().Projectile.Get();
+			if (!Projectile) { return false; }
+			const AShooterProjectile* Defaults = Projectile->GetClass()->GetDefaultObject<AShooterProjectile>();
+			const float BaseDamage = Damage->GetPropertyValue_InContainer(Defaults);
+			AddInfo(FString::Printf(TEXT("Slot %d mode %d library damage %g radius %g damageOwner %d"),
+				Slot, Mode, BaseDamage, Radius->GetPropertyValue_InContainer(Defaults),
+				DamageOwner->GetPropertyValue_InContainer(Defaults)));
+			UProjectileMovementComponent* Movement = Projectile->FindComponentByClass<UProjectileMovementComponent>();
+			if (!Movement) { return false; }
+			const FVector Forward = Movement->Velocity.GetSafeNormal();
+			const FVector Side = FVector::CrossProduct(FVector::UpVector, Forward).GetSafeNormal();
+			const FVector Impact = Projectile->GetActorLocation() + Movement->Velocity * 0.08f
+				+ FVector(0, 0, 0.5f * Movement->GetGravityZ() * 0.08f * 0.08f);
+			const float BlastRadius = Slot == 2 ? Radius->GetPropertyValue_InContainer(Defaults) : 150;
+			TArray<AArmedFpsCharacter*> Victims;
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			for (const FVector& Location : {Impact, Impact + Side * (Slot == 2 ? BlastRadius * 0.4f : 100.0f),
+			                               Impact + Side * (BlastRadius + 250)})
+			{
+				AArmedFpsCharacter* Victim = Fixture.World->SpawnActor<AArmedFpsCharacter>(
+					Character->GetClass(), Location, FRotator::ZeroRotator, Params);
+				if (!Victim) { return false; }
+				Victim->SetWeaponHolstered(true);
+				Victim->GetCharacterMovement()->SetComponentTickEnabled(false);
+				Victims.Add(Victim);
+			}
+			const float Health = Victims[0]->GetCurrentHealth();
+			const float OwnerHealth = Character->GetCurrentHealth();
+			const FVector OwnerLocation = Character->GetActorLocation();
+			if (DamageOwner->GetPropertyValue_InContainer(Defaults))
+			{
+				// The library grenade explicitly opts into self damage. Preserve it,
+				// but keep this shot's shooter outside its larger authored blast.
+				Character->SetActorLocation(OwnerLocation - Side * (BlastRadius + 1000));
+			}
+			else
+			{
+				// Put the real shooter in the alternate bullet's blast: prove the
+				// owner-ignore path, not merely an undamaged out-of-range owner.
+				Character->SetActorLocation(Impact - Side * 100);
+			}
+			if (!Mode)
+			{
+				TestTrue(TEXT("Toggle with normal round already in flight"), Weapon->ToggleAmmoType());
+			}
+			Fixture.WeaponStep(0.2f);
+			const float Expected = BaseDamage * (Mode ? 2 : 1);
+			TestEqual(TEXT("Real direct impact reduces health exactly once at base / double damage"),
+			          Health - Victims[0]->GetCurrentHealth(), Expected);
+			TestEqual(TEXT("Nearby character takes only explosion damage (normal grenade still explodes)"),
+			          Health - Victims[1]->GetCurrentHealth(), Mode || Slot == 2 ? Expected : 0.0f);
+			TestEqual(TEXT("Outside blast radius unchanged"), Victims[2]->GetCurrentHealth(), Health);
+			TestEqual(TEXT("Owner remains undamaged"), Character->GetCurrentHealth(), OwnerHealth);
+			TestEqual(TEXT("Shared projectile CDO damage never mutated"), Damage->GetPropertyValue_InContainer(Defaults), BaseDamage);
+			if (Slot == 2)
+			{
+				TestEqual(TEXT("Alternate grenade preserves library explosion radius"),
+				          Radius->GetPropertyValue_InContainer(Projectile), BlastRadius);
+			}
+			for (AArmedFpsCharacter* Victim : Victims) { Victim->Destroy(); }
+			if (IsValid(Projectile)) { Projectile->Destroy(); }
+			Character->SetActorLocation(OwnerLocation);
+			Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+		}
+	}
 	return true;
 }
 
@@ -1612,7 +2023,7 @@ bool FFpsWeaponInputLifecycleTest::RunTest(const FString& Parameters)
 		UEnhancedInputLocalPlayerSubsystem>();
 	UEnhancedPlayerInput* PlayerInput = Cast<UEnhancedPlayerInput>(Fixture.Controller->PlayerInput);
 	if (!TestNotNull(TEXT("Runtime weapon context"), Context) || !PlayerInput || !Subsystem) { return false; }
-	TestEqual(TEXT("Only fire, hold aim, holster and three selection mappings added"), Context->GetMappings().Num(), 6);
+	TestEqual(TEXT("Fire, aim, holster, reload/ammo and three selections"), Context->GetMappings().Num(), 7);
 	Character->SelectWeaponSlot(1);
 	AShooterWeapon* Rifle = Character->GetEquippedWeapon();
 	if (!TestNotNull(TEXT("Rifle available"), Rifle)) { return false; }
@@ -1853,7 +2264,7 @@ bool FFpsHolsterLifecycleTest::RunTest(const FString& Parameters)
 	FShotRecorder Recorder(Fixture.World);
 	UInputMappingContext* Context = GetWeaponContext(Character);
 	if (!TestNotNull(TEXT("Runtime weapon context"), Context)) { return false; }
-	TestEqual(TEXT("Six weapon mappings including H"), Context->GetMappings().Num(), 6);
+	TestEqual(TEXT("Seven weapon mappings including H and R"), Context->GetMappings().Num(), 7);
 	const FKey Keys[] = {EKeys::One, EKeys::Two, EKeys::Three};
 	Fixture.Controller->SetControlRotation(FRotator(45, 0, 0));
 	FMinimalViewInfo View;
@@ -1888,8 +2299,8 @@ bool FFpsHolsterLifecycleTest::RunTest(const FString& Parameters)
 		{
 			return false;
 		}
-		TestTrue(TEXT("Infinite ammo unchanged by holster"), Weapon->HasInfiniteAmmo()
-		         && Weapon->GetBulletCount() == Weapon->GetMagazineSize());
+		TestTrue(TEXT("Infinite reserve and consumed clip preserved by holster"), Weapon->HasInfiniteReserveAmmo()
+		         && Weapon->GetBulletCount() == Weapon->GetMagazineSize() - 1);
 		for (const FRecordedShot& Shot : Recorder.Shots)
 		{
 			if (AShooterProjectile* Projectile = Shot.Projectile.Get()) { Projectile->Destroy(); }

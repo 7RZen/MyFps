@@ -12,6 +12,9 @@
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "Misc/CoreDelegates.h"
+#include "TimerManager.h"
+#include "Engine/GameViewportClient.h"
+#include "Variant_Shooter/UI/FpsWeaponStatusWidget.h"
 
 AArmedFpsCharacter::AArmedFpsCharacter()
 {
@@ -77,11 +80,13 @@ void AArmedFpsCharacter::BeginPlay()
 		this, &AArmedFpsCharacter::ResetWeaponInput);
 	WeaponBackgroundHandle = FCoreDelegates::ApplicationWillEnterBackgroundDelegate.AddUObject(
 		this, &AArmedFpsCharacter::ResetWeaponInput);
+	CreateWeaponStatusWidget();
 }
 
 void AArmedFpsCharacter::EndPlay(EEndPlayReason::Type EndPlayReason)
 {
 	ResetWeaponInput();
+	RemoveWeaponStatusWidget();
 	RemoveWeaponContext();
 	ClearWeaponBindings();
 	OnCharacterMovementUpdated.RemoveDynamic(this, &AArmedFpsCharacter::ReconcileWeaponInput);
@@ -97,6 +102,7 @@ void AArmedFpsCharacter::AddWeaponClass(const TSubclassOf<AShooterWeapon>& Weapo
 	if (AShooterWeapon* Weapon = FindWeaponOfType(WeaponClass))
 	{
 		Weapon->SetInfiniteAmmo(bInfiniteStartingAmmo);
+		Weapon->SetManualMagazineReload(true);
 		StartingWeapons.SetNum(3);
 		for (int32 Slot = 0; Slot < 3 && StartingWeaponClasses.IsValidIndex(Slot); ++Slot)
 		{
@@ -129,7 +135,11 @@ bool AArmedFpsCharacter::SelectWeaponSlot(int32 Slot)
 	{
 		// Ordinary switches transfer held aim, but drawing never transfers either button.
 		if (bWeaponHolstered) { ResetWeaponInput(); }
-		else { ResetFireInput(); }
+		else
+		{
+			ResetFireInput();
+			ResetReloadInput();
+		}
 		TGuardValue<bool> SwitchingGuard(bSwitchingWeapon, true);
 		if (IsValid(CurrentWeapon)) { CurrentWeapon->DeactivateWeapon(); }
 		CurrentWeapon = Weapon;
@@ -221,7 +231,6 @@ void AArmedFpsCharacter::OnWeaponActivated(AShooterWeapon* Weapon)
 			if (bWeaponHolstered) { ResetWeaponInput(); }
 			bWeaponHolstered = false;
 		}
-		Weapon->SetInfiniteAmmo(bInfiniteStartingAmmo);
 		UpdateWeaponHUD(Weapon->GetBulletCount(), Weapon->GetMagazineSize());
 		// ActivateWeapon unhides both meshes. Never expose a failed attachment at
 		// the actor origin (or a previous parent), including after slot switches.
@@ -307,7 +316,8 @@ bool AArmedFpsCharacter::CanUseWeaponInput() const
 void AArmedFpsCharacter::DoStartFiring()
 {
 	if (!CanUseWeaponInput() || bWeaponHolstered || !IsValid(CurrentWeapon)
-		|| !CurrentWeapon->IsWeaponActive() || bFireHeld || bRequireFireRelease) { return; }
+		|| !CurrentWeapon->IsWeaponActive() || CurrentWeapon->IsReloading()
+		|| bFireHeld || bRequireFireRelease) { return; }
 	bFireHeld = true;
 	Super::DoStartFiring();
 }
@@ -323,7 +333,88 @@ void AArmedFpsCharacter::ResetWeaponInput()
 {
 	ResetFireInput();
 	ResetAimInput();
+	ResetReloadInput();
 }
+
+void AArmedFpsCharacter::OnWeaponAmmoOperation(AShooterWeapon* Weapon)
+{
+	if (Weapon == CurrentWeapon) { ResetFireInput(); }
+}
+
+bool AArmedFpsCharacter::WasReloadInputFlushed() const
+{
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	const FKeyState* State = PC && PC->PlayerInput ? PC->PlayerInput->GetKeyState(EKeys::R) : nullptr;
+	return State && State->bWasJustFlushed;
+}
+
+void AArmedFpsCharacter::ValidateWeaponAmmoInput()
+{
+	if (!CanUseWeaponInput() || !WeaponInputSubsystem.IsValid()
+		|| !WeaponInputSubsystem->HasMappingContext(WeaponInputContext) || WasReloadInputFlushed())
+	{
+		ResetReloadInput();
+	}
+}
+
+void AArmedFpsCharacter::ClearReloadGesture()
+{
+	if (UWorld* World = GetWorld()) { World->GetTimerManager().ClearTimer(ReloadGestureTimer); }
+	ReloadGestureWeapon.Reset();
+	bReloadHeld = bReloadConsumed = false;
+}
+
+void AArmedFpsCharacter::ResetReloadInput()
+{
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	bRequireReloadRelease |= bReloadHeld || (PC && PC->IsInputKeyDown(EKeys::R)) || WasReloadInputFlushed();
+	ClearReloadGesture();
+	if (IsValid(CurrentWeapon)) { CurrentWeapon->CancelReload(); }
+}
+
+void AArmedFpsCharacter::ReloadStarted()
+{
+	if (!CanUseWeaponInput() || bWeaponHolstered || bRequireReloadRelease || bReloadHeld
+		|| !IsValid(CurrentWeapon) || !CurrentWeapon->IsWeaponActive()
+		|| !CurrentWeapon->UsesManualMagazineReload() || WasReloadInputFlushed()) { return; }
+	ReloadGestureWeapon = CurrentWeapon;
+	bReloadHeld = true;
+	bReloadConsumed = false;
+	ReloadGestureStartTime = GetWorld()->GetTimeSeconds();
+	GetWorld()->GetTimerManager().SetTimer(ReloadGestureTimer, this, &AArmedFpsCharacter::ReloadHoldExpired,
+	                                       FMath::Max(AmmoToggleHoldTime, 0.01f), false);
+}
+
+void AArmedFpsCharacter::ReloadHoldExpired()
+{
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	ValidateWeaponAmmoInput();
+	if (!bReloadHeld || bReloadConsumed || !PC || !PC->IsInputKeyDown(EKeys::R)
+		|| ReloadGestureWeapon.Get() != CurrentWeapon || bWeaponHolstered) { return; }
+	bReloadConsumed = true; // Before the weapon callback stops held firing.
+	CurrentWeapon->ToggleAmmoType();
+}
+
+void AArmedFpsCharacter::ReloadCompleted()
+{
+	// Flush synthesizes a Completed event. It is not a physical short release.
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	if (!PC || PC->IsInputKeyDown(EKeys::R) || WasReloadInputFlushed()) { ResetReloadInput(); return; }
+	AShooterWeapon* Weapon = ReloadGestureWeapon.Get();
+	const bool bCanAct = bReloadHeld && !bReloadConsumed && !bRequireReloadRelease && CanUseWeaponInput()
+		&& !bWeaponHolstered && Weapon && Weapon == CurrentWeapon && Weapon->IsWeaponActive();
+	const bool bLongHold = GetWorld()->GetTimeSeconds() - ReloadGestureStartTime
+		>= FMath::Max(AmmoToggleHoldTime, 0.01f);
+	ClearReloadGesture();
+	bRequireReloadRelease = false;
+	if (bCanAct)
+	{
+		if (bLongHold) { Weapon->ToggleAmmoType(); }
+		else { Weapon->StartReload(); }
+	}
+}
+
+void AArmedFpsCharacter::ReloadCanceled() { ResetReloadInput(); }
 
 void AArmedFpsCharacter::ResetFireInput()
 {
@@ -377,6 +468,15 @@ void AArmedFpsCharacter::ReconcileWeaponInput(float DeltaSeconds, FVector OldLoc
 	}
 	const APlayerController* PC = Cast<APlayerController>(Controller);
 	const UEnhancedPlayerInput* Input = PC ? Cast<UEnhancedPlayerInput>(PC->PlayerInput) : nullptr;
+	ValidateWeaponAmmoInput();
+	if (bReloadHeld && (!Input || !Input->GetActionValue(WeaponReloadAction).Get<bool>()))
+	{
+		ResetReloadInput();
+	}
+	if (bRequireReloadRelease && PC && !PC->IsInputKeyDown(EKeys::R) && !WasReloadInputFlushed())
+	{
+		bRequireReloadRelease = false;
+	}
 	if (bFireFromInput && (!Input || !WeaponInputSubsystem.IsValid()
 		|| !WeaponInputSubsystem->HasMappingContext(WeaponInputContext)
 		|| !Input->GetActionValue(WeaponFireAction).Get<bool>()))
@@ -412,6 +512,9 @@ void AArmedFpsCharacter::CreateWeaponInput()
 	WeaponHolsterAction = NewObject<UInputAction>(this, TEXT("FPS_Holster"), RF_Transient);
 	WeaponHolsterAction->ValueType = EInputActionValueType::Boolean;
 	WeaponInputContext->MapKey(WeaponHolsterAction, EKeys::H);
+	WeaponReloadAction = NewObject<UInputAction>(this, TEXT("FPS_ReloadOrAmmo"), RF_Transient);
+	WeaponReloadAction->ValueType = EInputActionValueType::Boolean;
+	WeaponInputContext->MapKey(WeaponReloadAction, EKeys::R);
 	const FKey Keys[] = {EKeys::One, EKeys::Two, EKeys::Three};
 	for (int32 Slot = 0; Slot < 3; ++Slot)
 	{
@@ -426,6 +529,7 @@ void AArmedFpsCharacter::CreateWeaponInput()
 void AArmedFpsCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	ClearWeaponBindings();
+	ResetReloadInput();
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
 	if (UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(PlayerInputComponent))
 	{
@@ -448,6 +552,12 @@ void AArmedFpsCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 			       GetHandle());
 		WeaponBindingHandles.Add(Input->BindAction(WeaponHolsterAction, ETriggerEvent::Started, this,
 		                                           &AArmedFpsCharacter::ToggleWeaponHolstered).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponReloadAction, ETriggerEvent::Started, this,
+		                                           &AArmedFpsCharacter::ReloadStarted).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponReloadAction, ETriggerEvent::Completed, this,
+		                                           &AArmedFpsCharacter::ReloadCompleted).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WeaponReloadAction, ETriggerEvent::Canceled, this,
+		                                           &AArmedFpsCharacter::ReloadCanceled).GetHandle());
 		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[0], ETriggerEvent::Started, this,
 		                                           &AArmedFpsCharacter::SelectPistol).GetHandle());
 		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[1], ETriggerEvent::Started, this,
@@ -455,6 +565,7 @@ void AArmedFpsCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[2], ETriggerEvent::Started, this,
 		                                           &AArmedFpsCharacter::SelectLauncher).GetHandle());
 		InstallWeaponContext();
+		CreateWeaponStatusWidget();
 	}
 	else
 	{
@@ -532,11 +643,13 @@ void AArmedFpsCharacter::PawnClientRestart()
 	ResetWeaponInput();
 	Super::PawnClientRestart();
 	InstallWeaponContext();
+	CreateWeaponStatusWidget();
 }
 
 void AArmedFpsCharacter::UnPossessed()
 {
 	ResetWeaponInput();
+	RemoveWeaponStatusWidget();
 	RemoveWeaponContext();
 	ClearWeaponBindings();
 	Super::UnPossessed();
@@ -546,4 +659,39 @@ void AArmedFpsCharacter::DisableInput(APlayerController* PlayerController)
 {
 	Super::DisableInput(PlayerController);
 	if (!InputEnabled()) { ResetWeaponInput(); }
+}
+
+void AArmedFpsCharacter::CreateWeaponStatusWidget()
+{
+	APlayerController* PC = Cast<APlayerController>(Controller);
+	ULocalPlayer* Player = PC && PC->IsLocalPlayerController() ? PC->GetLocalPlayer() : nullptr;
+	// Headless worlds have a real LocalPlayer but no viewport; do not construct HUD there.
+	if (!Player || !Player->ViewportClient || !Player->ViewportClient->Viewport) { return; }
+	if (WeaponStatusWidget && WeaponStatusWidget->GetOwningPlayer() != PC) { RemoveWeaponStatusWidget(); }
+	if (!WeaponStatusWidget)
+	{
+		WeaponStatusWidget = CreateWidget<UFpsWeaponStatusWidget>(PC, UFpsWeaponStatusWidget::StaticClass());
+		if (!WeaponStatusWidget)
+		{
+			UE_LOG(LogMyFps, Error, TEXT("%s: could not create weapon status widget."), *GetName());
+			return;
+		}
+		if (!WeaponStatusWidget->AddToPlayerScreen())
+		{
+			UE_LOG(LogMyFps, Error, TEXT("%s: could not add weapon status to player screen."), *GetName());
+			RemoveWeaponStatusWidget();
+			return;
+		}
+		// SetPositionInViewport resets anchors to the top-left in UE 5.8.
+		// Apply the bottom-right anchor afterwards or negative margins hide the HUD.
+		WeaponStatusWidget->SetPositionInViewport(FVector2D(-24, -24), false);
+		WeaponStatusWidget->SetAnchorsInViewport(FAnchors(1.0f, 1.0f));
+		WeaponStatusWidget->SetAlignmentInViewport(FVector2D(1, 1));
+	}
+}
+
+void AArmedFpsCharacter::RemoveWeaponStatusWidget()
+{
+	if (WeaponStatusWidget) { WeaponStatusWidget->RemoveFromParent(); }
+	WeaponStatusWidget = nullptr;
 }

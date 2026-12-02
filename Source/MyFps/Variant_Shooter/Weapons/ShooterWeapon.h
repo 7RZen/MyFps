@@ -14,6 +14,13 @@ class USkeletalMeshComponent;
 class UAnimMontage;
 class UAnimInstance;
 
+UENUM(BlueprintType)
+enum class EShooterAmmoType : uint8
+{
+	Normal,
+	Explosive
+};
+
 /**
  *  Base class for a simple first person shooter weapon
  *  Provides both first person and third person perspective meshes
@@ -38,6 +45,9 @@ protected:
 	TWeakObjectPtr<AActor> HolderActor;
 	IShooterWeaponHolder* GetWeaponOwner() const;
 	bool CanFire() const;
+	bool CanUseAmmo() const;
+	void FinishReload();
+	void NotifyAmmoOperation();
 	void SetWeaponVisible(bool bVisible);
 
 	/** Type of projectiles this weapon will shoot */
@@ -51,9 +61,26 @@ protected:
 	/** Number of bullets in the current magazine */
 	int32 CurrentBullets = 0;
 
-	/** Keep the template's finite auto-refill behavior unless explicitly opted out. */
+	/** Legacy unlimited shots; manual magazine reload takes priority over this setting. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo")
 	bool bInfiniteAmmo = false;
+
+	/** Opt-in finite clips/infinite reserves and alternate rounds. Overrides infinite shots. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo")
+	bool bManualMagazineReload = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo", meta=(ClampMin="0.01", Units="s"))
+	float BaseReloadTime = 2.0f;
+
+	/** Used for alternate bullets; already-explosive projectiles retain their authored radius. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo", meta=(ClampMin="1", Units="cm"))
+	float AlternateExplosionRadius = 150.0f;
+
+	UPROPERTY(Transient)
+	EShooterAmmoType AmmoType = EShooterAmmoType::Normal;
+
+	bool bReloading = false;
+	FTimerHandle ReloadTimer;
 
 	/** Animation montage to play when firing this weapon */
 	UPROPERTY(EditAnywhere, Category="Animation")
@@ -174,10 +201,42 @@ public:
 	const TSubclassOf<UAnimInstance>& GetThirdPersonAnimInstanceClass() const;
 
 	/** Returns the magazine size */
+	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
 	int32 GetMagazineSize() const { return MagazineSize; };
 
 	/** Returns the current bullet count */
+	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
 	int32 GetBulletCount() const { return CurrentBullets; }
+
+	UFUNCTION(BlueprintCallable, Category="Weapon|Ammo")
+	void SetManualMagazineReload(bool bEnabled);
+
+	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
+	bool UsesManualMagazineReload() const { return bManualMagazineReload; }
+
+	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
+	bool HasInfiniteReserveAmmo() const { return bManualMagazineReload || bInfiniteAmmo; }
+
+	UFUNCTION(BlueprintCallable, Category="Weapon|Ammo")
+	bool StartReload();
+
+	UFUNCTION(BlueprintCallable, Category="Weapon|Ammo")
+	void CancelReload();
+
+	UFUNCTION(BlueprintCallable, Category="Weapon|Ammo")
+	bool ToggleAmmoType();
+
+	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
+	EShooterAmmoType GetAmmoType() const { return AmmoType; }
+
+	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
+	bool IsReloading() const { return bReloading; }
+
+	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
+	float GetReloadTime() const { return FMath::Max(BaseReloadTime, 0.01f) * (AmmoType == EShooterAmmoType::Explosive ? 2.0f : 1.0f); }
+
+	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
+	float GetReloadRemainingTime() const;
 
 	UFUNCTION(BlueprintCallable, Category="Weapon|Ammo")
 	void SetInfiniteAmmo(bool bEnabled) { bInfiniteAmmo = bEnabled; }
@@ -189,6 +248,6 @@ public:
 	bool IsWeaponActive() const { return bIsActive; }
 
 	bool IsFiring() const { return bIsFiring; }
-	float GetRefireRate() const { return FMath::Max(RefireRate, 0.001f); }
+	float GetRefireRate() const { return FMath::Max(RefireRate, 0.001f) * (AmmoType == EShooterAmmoType::Explosive ? 0.5f : 1.0f); }
 	bool IsFullAuto() const { return bFullAuto; }
 };

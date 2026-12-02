@@ -12,6 +12,7 @@
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
+#include "MyFps.h"
 
 AShooterProjectile::AShooterProjectile()
 {
@@ -34,6 +35,30 @@ AShooterProjectile::AShooterProjectile()
 
 	// set the default damage type
 	HitDamageType = UDamageType::StaticClass();
+}
+
+void AShooterProjectile::ConfigureAmmo(bool bExplosive, float AlternateRadius)
+{
+	if (bAmmoConfigured || IsActorInitialized())
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: ammo must be configured once during deferred spawn."), *GetName());
+		return;
+	}
+	bAmmoConfigured = true;
+	bAlternateAmmo = bExplosive;
+	AmmoExplosionRadius = FMath::Max(1.0f, AlternateRadius);
+}
+
+void AShooterProjectile::PostInitializeComponents()
+{
+	// Native and Blueprint construction have finished; never alter the class defaults.
+	if (bAmmoConfigured && bAlternateAmmo)
+	{
+		HitDamage *= 2.0f;
+		if (!bExplodeOnHit) { ExplosionRadius = AmmoExplosionRadius; }
+		bExplodeOnHit = true;
+	}
+	Super::PostInitializeComponents();
 }
 
 void AShooterProjectile::BeginPlay()

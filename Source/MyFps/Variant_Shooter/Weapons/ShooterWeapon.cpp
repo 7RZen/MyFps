@@ -18,6 +18,7 @@
 #include "GameFramework/PlayerController.h"
 #include "MyFps.h"
 #include "MyFpsCharacter.h"
+#include "ArmedFpsCharacter.h"
 
 AShooterWeapon::AShooterWeapon()
 {
@@ -67,6 +68,7 @@ void AShooterWeapon::BeginPlay()
 
 void AShooterWeapon::EndPlay(EEndPlayReason::Type EndPlayReason)
 {
+	CancelReload();
 	StopFiring();
 	bIsActive = false;
 	SetWeaponVisible(false);
@@ -106,6 +108,7 @@ void AShooterWeapon::ActivateWeapon(const FName& OwnerTag)
 
 void AShooterWeapon::DeactivateWeapon()
 {
+	CancelReload();
 	// ensure we're no longer firing this weapon while deactivated
 	StopFiring();
 
@@ -133,7 +136,9 @@ void AShooterWeapon::StartFiring()
 	// this may be under the refire rate if the weapon shoots slow enough and the player is spamming the trigger
 	const double RemainingCooldown = GetRefireRate() - (GetWorld()->GetTimeSeconds() - TimeOfLastShot);
 
-	if (RemainingCooldown <= 0.0)
+	// World time is float precision; don't defer a boundary shot an entire frame
+	// because subtraction left a sub-microsecond positive remainder.
+	if (RemainingCooldown <= 0.000001)
 	{
 		// fire the weapon right away
 		Fire();
@@ -171,7 +176,7 @@ void AShooterWeapon::Fire()
 	}
 	// All entry points, including an early timer, obey the same cooldown.
 	const double RemainingCooldown = GetRefireRate() - (GetWorld()->GetTimeSeconds() - TimeOfLastShot);
-	if (RemainingCooldown > 0.0)
+	if (RemainingCooldown > 0.000001)
 	{
 		if (bFullAuto)
 		{
@@ -188,13 +193,15 @@ void AShooterWeapon::Fire()
 		StopFiring();
 		return;
 	}
-	if (!CanFire() || !bIsFiring)
+	if (!CanUseAmmo() || !bIsFiring)
 	{
+		StopFiring();
 		return; // A holder callback may have switched/destroyed/disabled the weapon.
 	}
 
 	// make noise so the AI perception system can hear us
 	MakeNoise(ShotLoudness, PawnOwner.Get(), PawnOwner->GetActorLocation(), ShotNoiseRange, NoiseOwnerTag);
+	if (!CanFire()) { StopFiring(); return; } // The last round must not leave a firing flag/timer.
 
 	// are we full auto?
 	if (bFullAuto)
@@ -240,6 +247,7 @@ bool AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 	SpawnParams.TransformScaleMethod = ESpawnActorScaleMethod::OverrideRootScale;
 	SpawnParams.Owner = GetOwner();
 	SpawnParams.Instigator = PawnOwner.Get();
+	SpawnParams.bDeferConstruction = true;
 
 	AShooterProjectile* Projectile = GetWorld()->SpawnActor<AShooterProjectile>(
 		ProjectileClass, ProjectileTransform, SpawnParams);
@@ -252,12 +260,19 @@ bool AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 		return false;
 	}
 	Projectile->SetNoiseTag(NoiseOwnerTag);
+	Projectile->ConfigureAmmo(AmmoType == EShooterAmmoType::Explosive, AlternateExplosionRadius);
+	Projectile->FinishSpawning(ProjectileTransform, true, nullptr, ESpawnActorScaleMethod::OverrideRootScale);
+	if (!IsValid(Projectile))
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: projectile destroyed during construction."), *GetName());
+		return false;
+	}
 	// Commit cooldown and ammo before external callbacks can re-enter firing.
 	TimeOfLastShot = GetWorld()->GetTimeSeconds();
-	if (!bInfiniteAmmo)
+	if (bManualMagazineReload || !bInfiniteAmmo)
 	{
-		--CurrentBullets;
-		if (CurrentBullets <= 0)
+		CurrentBullets = FMath::Max(0, CurrentBullets - 1);
+		if (!bManualMagazineReload && CurrentBullets <= 0)
 		{
 			CurrentBullets = MagazineSize;
 		}
@@ -290,9 +305,20 @@ IShooterWeaponHolder* AShooterWeapon::GetWeaponOwner() const
 
 bool AShooterWeapon::CanFire() const
 {
+	return CanUseAmmo() && !bReloading && (!bManualMagazineReload || CurrentBullets > 0);
+}
+
+bool AShooterWeapon::CanUseAmmo() const
+{
 	if (!bIsActive || IsActorBeingDestroyed() || !GetWorld() || !GetWeaponOwner() || !PawnOwner.IsValid())
 	{
 		return false;
+	}
+	if (bManualMagazineReload)
+	{
+		const AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(PawnOwner.Get());
+		if (GetOwner() != HolderActor.Get() || !PawnOwner->GetController()
+			|| (Character && Character->IsDead())) { return false; }
 	}
 	// AI holders do not have player input stacks.
 	if (Cast<APlayerController>(PawnOwner->GetController()))
@@ -307,6 +333,73 @@ bool AShooterWeapon::CanFire() const
 		}
 		return PawnOwner->InputEnabled() && !PawnOwner->IsMoveInputIgnored();
 	}
+	return true;
+}
+
+void AShooterWeapon::SetManualMagazineReload(bool bEnabled)
+{
+	if (bManualMagazineReload == bEnabled) { return; }
+	CancelReload();
+	StopFiring();
+	bManualMagazineReload = bEnabled;
+	if (!bEnabled) { AmmoType = EShooterAmmoType::Normal; }
+}
+
+void AShooterWeapon::NotifyAmmoOperation()
+{
+	if (AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(HolderActor.Get()))
+	{
+		Character->OnWeaponAmmoOperation(this);
+	}
+}
+
+bool AShooterWeapon::StartReload()
+{
+	if (!bManualMagazineReload || !CanUseAmmo() || bReloading || CurrentBullets >= MagazineSize
+		|| MagazineSize <= 0) { return false; }
+	StopFiring();
+	bReloading = true;
+	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &AShooterWeapon::FinishReload, GetReloadTime(), false);
+	NotifyAmmoOperation();
+	return true;
+}
+
+void AShooterWeapon::CancelReload()
+{
+	bReloading = false;
+	if (UWorld* World = GetWorld()) { World->GetTimerManager().ClearTimer(ReloadTimer); }
+}
+
+void AShooterWeapon::FinishReload()
+{
+	if (!bReloading) { return; }
+	// Reconcile flush/focus/input state before committing ammo, even if movement didn't tick.
+	if (AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(HolderActor.Get()))
+	{
+		Character->ValidateWeaponAmmoInput();
+	}
+	if (!bReloading || !CanUseAmmo()) { CancelReload(); return; }
+	bReloading = false;
+	CurrentBullets = MagazineSize;
+	NotifyAmmoOperation(); // Samples buttons pressed while the weapon was busy.
+	if (IShooterWeaponHolder* WeaponOwner = GetWeaponOwner())
+	{
+		WeaponOwner->UpdateWeaponHUD(CurrentBullets, MagazineSize);
+	}
+}
+
+float AShooterWeapon::GetReloadRemainingTime() const
+{
+	return bReloading && GetWorld() ? FMath::Max(0.0f, GetWorld()->GetTimerManager().GetTimerRemaining(ReloadTimer)) : 0.0f;
+}
+
+bool AShooterWeapon::ToggleAmmoType()
+{
+	if (!bManualMagazineReload || !CanUseAmmo()) { return false; }
+	CancelReload();
+	StopFiring();
+	AmmoType = AmmoType == EShooterAmmoType::Normal ? EShooterAmmoType::Explosive : EShooterAmmoType::Normal;
+	NotifyAmmoOperation();
 	return true;
 }
 

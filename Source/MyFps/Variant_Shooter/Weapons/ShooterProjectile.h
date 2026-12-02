@@ -29,8 +29,12 @@ class MYFPS_API AShooterProjectile : public AActor
 
 	/** Exact shooter movement component to clean up even if the instigator changes. */
 	TWeakObjectPtr<UPrimitiveComponent> MovementIgnoredShooterRoot;
+	bool bAmmoConfigured = false;
+	bool bAlternateAmmo = false;
+	float AmmoExplosionRadius = 150.0f;
 
 protected:
+	virtual void PostInitializeComponents() override;
 	/** Loudness of the AI perception noise done by this projectile on hit */
 	UPROPERTY(EditAnywhere, Category="Projectile|Noise", meta = (ClampMin = 0, ClampMax = 100))
 	float NoiseLoudness = 3.0f;
@@ -78,6 +82,9 @@ protected:
 	FTimerHandle DestructionTimer;
 
 public:
+	/** Deferred-spawn snapshot; applied after BP construction, before any BeginPlay. */
+	void ConfigureAmmo(bool bExplosive, float AlternateRadius);
+
 	/** Constructor */
 	AShooterProjectile();
 

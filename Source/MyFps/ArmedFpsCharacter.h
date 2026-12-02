@@ -7,6 +7,7 @@
 class UInputMappingContext;
 class UEnhancedInputComponent;
 class UEnhancedInputLocalPlayerSubsystem;
+class UFpsWeaponStatusWidget;
 
 /** Relative weapon mesh transforms; never changes the player's model/camera. */
 USTRUCT(BlueprintType)
@@ -44,8 +45,17 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapons|Loadout", meta=(EditFixedSize))
 	TArray<TSubclassOf<AShooterWeapon>> StartingWeaponClasses;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapons|Loadout")
+	/** Legacy unlimited-shot policy for non-manual weapons. Armed clips override it and always have infinite reserves. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapons|Loadout",
+		meta=(DisplayName="Legacy Infinite Shots (Non-Manual Weapons Only)"))
 	bool bInfiniteStartingAmmo = true;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapons|Ammo", meta=(ClampMin="0.01", Units="s"))
+	float AmmoToggleHoldTime = 0.5f;
+
+	/** Weapon-owned ammo operations notify the input owner to require a fresh trigger. */
+	void OnWeaponAmmoOperation(AShooterWeapon* Weapon);
+	void ValidateWeaponAmmoInput();
 
 	/** Matches StartingWeaponClasses; FP relative to FirstPersonWeaponSocket, TP to ThirdPersonWeaponSocket. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapons|Presentation", meta=(EditFixedSize))
@@ -65,6 +75,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Weapons")
 	int32 GetOwnedWeaponCount() const { return OwnedWeapons.Num(); }
+
+	UFUNCTION(BlueprintPure, Category="Health")
+	float GetCurrentHealth() const { return CurrentHP; }
 
 	UFUNCTION(BlueprintPure, Category="Weapons")
 	bool IsWeaponHolstered() const { return bWeaponHolstered; }
@@ -114,6 +127,15 @@ private:
 	void ResetWeaponInput();
 	void ResetFireInput();
 	void ResetAimInput();
+	void ResetReloadInput();
+	void ClearReloadGesture();
+	void ReloadStarted();
+	void ReloadCompleted();
+	void ReloadCanceled();
+	void ReloadHoldExpired();
+	bool WasReloadInputFlushed() const;
+	void CreateWeaponStatusWidget();
+	void RemoveWeaponStatusWidget();
 	void FireStarted();
 	void FireReleased();
 	void AimStarted();
@@ -147,6 +169,12 @@ private:
 	TObjectPtr<UInputAction> WeaponHolsterAction;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> WeaponReloadAction;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UFpsWeaponStatusWidget> WeaponStatusWidget;
+
+	UPROPERTY(Transient)
 	TArray<TObjectPtr<UInputAction>> WeaponSelectionActions;
 
 	TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> WeaponInputSubsystem;
@@ -164,4 +192,10 @@ private:
 	bool bRequireAimRelease = false;
 	bool bSwitchingWeapon = false;
 	bool bWeaponHolstered = false;
+	TWeakObjectPtr<AShooterWeapon> ReloadGestureWeapon;
+	FTimerHandle ReloadGestureTimer;
+	double ReloadGestureStartTime = 0;
+	bool bReloadHeld = false;
+	bool bReloadConsumed = false;
+	bool bRequireReloadRelease = false;
 };
