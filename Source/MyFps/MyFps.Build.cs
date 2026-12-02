@@ -4,11 +4,11 @@ using UnrealBuildTool;
 
 public class MyFps : ModuleRules
 {
-	public MyFps(ReadOnlyTargetRules Target) : base(Target)
+	public MyFps(ReadOnlyTargetRules target) : base(target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
-		PublicDependencyModuleNames.AddRange(new string[] {
+		PublicDependencyModuleNames.AddRange([
 			"Core",
 			"CoreUObject",
 			"Engine",
@@ -19,11 +19,11 @@ public class MyFps : ModuleRules
 			"GameplayStateTreeModule",
 			"UMG",
 			"Slate"
-		});
+		]);
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "AnimationCore" });
+		PrivateDependencyModuleNames.AddRange(["AnimationCore"]);
 
-		PublicIncludePaths.AddRange(new string[] {
+		PublicIncludePaths.AddRange([
 			"MyFps",
 			"MyFps/Variant_Horror",
 			"MyFps/Variant_Horror/UI",
@@ -31,7 +31,7 @@ public class MyFps : ModuleRules
 			"MyFps/Variant_Shooter/AI",
 			"MyFps/Variant_Shooter/UI",
 			"MyFps/Variant_Shooter/Weapons"
-		});
+		]);
 
 		// Uncomment if you are using Slate UI
 		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
