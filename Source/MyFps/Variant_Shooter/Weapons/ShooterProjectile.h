@@ -71,6 +71,18 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Projectile|Explosion", meta = (ClampMin = 0, ClampMax = 5000, Units = "cm"))
 	float ExplosionRadius = 500.0f;
 
+	/** Optional, purely cosmetic burst. No default: grenades keep their authored BP effects. */
+	UPROPERTY(EditDefaultsOnly, Category="Projectile|Impact Visual")
+	TSubclassOf<AActor> ImpactEffectClass;
+
+	/** Normal-ammo actor scale; alternate ammo doubles it per shot, independently of component animation. */
+	UPROPERTY(EditDefaultsOnly, Category="Projectile|Impact Visual", meta=(ClampMin="0.001", ClampMax="1"))
+	float ImpactEffectScale = 0.05f;
+
+	/** Safety lifetime for the independent effect, not the projectile's destruction delay. */
+	UPROPERTY(EditDefaultsOnly, Category="Projectile|Impact Visual", meta=(ClampMin="0.01", ClampMax="0.5", Units="s"))
+	float ImpactEffectLifetime = 0.3f;
+
 	/** If true, this projectile has already hit another surface */
 	bool bHit = false;
 
@@ -106,6 +118,9 @@ protected:
 	/** Processes a projectile hit for the given actor */
 	void ProcessHit(AActor* HitActor, UPrimitiveComponent* HitComp, const FVector& HitLocation,
 	                const FVector& HitDirection);
+
+	/** Spawn once at the swept surface, never at the sphere centre or on a missed shot. */
+	void SpawnImpactEffect(const FHitResult& Hit);
 
 	/** Passes control to Blueprint to implement any effects on hit. */
 	UFUNCTION(BlueprintImplementableEvent, Category="Projectile", meta = (DisplayName = "On Projectile Hit"))

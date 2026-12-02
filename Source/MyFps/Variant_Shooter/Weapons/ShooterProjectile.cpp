@@ -39,33 +39,35 @@ AShooterProjectile::AShooterProjectile()
 
 void AShooterProjectile::ConfigureAmmo(bool bExplosive, float AlternateRadius)
 {
-	if (bAmmoConfigured || IsActorInitialized())
-	{
-		UE_LOG(LogMyFps, Error, TEXT("%s: ammo must be configured once during deferred spawn."), *GetName());
-		return;
-	}
-	bAmmoConfigured = true;
-	bAlternateAmmo = bExplosive;
-	AmmoExplosionRadius = FMath::Max(1.0f, AlternateRadius);
-}
-
-void AShooterProjectile::PostInitializeComponents()
-{
-	// Native and Blueprint construction have finished; never alter the class defaults.
-	if (bAmmoConfigured && bAlternateAmmo)
-	{
-		HitDamage *= 2.0f;
-		if (!bExplodeOnHit) { ExplosionRadius = AmmoExplosionRadius; }
-		bExplodeOnHit = true;
-	}
-	Super::PostInitializeComponents();
-}
-
-void AShooterProjectile::BeginPlay()
-{
-	// Movement ignores are directional. A hand-animated muzzle can spawn inside
-	// the shooter: ignoring only its pawn on our sweep still lets its movement
-	// capsule depenetrate against this projectile and shove the shooter.
+	//	if (bAmmoConfigured || IsActorInitialized())
+	//	{
+	//		UE_LOG(LogMyFps, Error, TEXT("%s: ammo must be configured once during deferred spawn."), *GetName());
+	//		return;
+	//	}
+	//	bAmmoConfigured = true;
+	//	bAlternateAmmo = bExplosive;
+	//	AmmoExplosionRadius = FMath::Max(1.0f, AlternateRadius);
+	//}
+	//
+	//void AShooterProjectile::PostInitializeComponents()
+	//{
+	//	// Native and Blueprint construction have finished; never alter the class defaults.
+	//	if (bAmmoConfigured && bAlternateAmmo)
+	//	{
+	//		constexpr float AlternateAmmoMultiplier = 2.0f;
+	//		HitDamage *= AlternateAmmoMultiplier;
+	//		ImpactEffectScale *= AlternateAmmoMultiplier;
+	//		if (!bExplodeOnHit) { ExplosionRadius = AmmoExplosionRadius; }
+	//		bExplodeOnHit = true;
+	//	}
+	//	Super::PostInitializeComponents();
+	//}
+	//
+	//void AShooterProjectile::BeginPlay()
+	//{
+	//	// Movement ignores are directional. A hand-animated muzzle can spawn inside
+	//	// the shooter: ignoring only its pawn on our sweep still lets its movement
+	//	// capsule depenetrate against this projectile and shove the shooter.
 	// Set up both directions before Blueprint BeginPlay can run movement queries.
 	if (APawn* Shooter = GetInstigator())
 	{
@@ -128,6 +130,10 @@ void AShooterProjectile::NotifyHit(class UPrimitiveComponent* MyComp, AActor* Ot
 		ProcessHit(Other, OtherComp, Hit.ImpactPoint, -Hit.ImpactNormal);
 	}
 
+	// Cosmetic only, shared by normal and alternate bullets. Keep damage and the
+	// existing BP hit path (including grenade effects) in their original order.
+	SpawnImpactEffect(Hit);
+
 	// pass control to BP for any extra effects
 	BP_OnProjectileHit(Hit);
 
@@ -141,6 +147,46 @@ void AShooterProjectile::NotifyHit(class UPrimitiveComponent* MyComp, AActor* Ot
 	{
 		// destroy the projectile right away
 		Destroy();
+	}
+}
+
+void AShooterProjectile::SpawnImpactEffect(const FHitResult& Hit)
+{
+	if (!ImpactEffectClass || GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+
+	if (!Hit.bBlockingHit || Hit.bStartPenetrating || Hit.ImpactPoint.ContainsNaN()
+		|| Hit.ImpactNormal.ContainsNaN() || Hit.ImpactNormal.IsNearlyZero())
+	{
+		UE_LOG(LogMyFps, Warning, TEXT("%s: skipping impact visual for invalid surface hit."), *GetName());
+		return;
+	}
+
+	const FVector Normal = Hit.ImpactNormal.GetSafeNormal();
+	// 1 cm outward avoids clipping/z-fighting. The projectile sphere centre is
+	// 8.5 cm from a wall, and is deliberately NOT used for visual placement.
+	const FTransform Transform(Normal.Rotation(), Hit.ImpactPoint + Normal,
+	                           FVector(FMath::Clamp(ImpactEffectScale, 0.001f, 1.0f)));
+	UWorld* World = GetWorld();
+	AActor* Effect = World->SpawnActorDeferred<AActor>(ImpactEffectClass, Transform, nullptr, nullptr,
+	                                                 ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (!Effect)
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: could not spawn cosmetic impact %s."),
+		       *GetName(), *GetNameSafe(ImpactEffectClass.Get()));
+		return;
+	}
+
+	// Not owned by or attached to the bullet: even immediate bullet destruction
+	// cannot cancel the flash. Hard class references are loaded/cooked with the BP.
+	Effect->SetActorEnableCollision(false);
+	Effect->FinishSpawning(Transform);
+	if (IsValid(Effect))
+	{
+		Effect->SetActorEnableCollision(false);
+		Effect->SetLifeSpan(FMath::Clamp(ImpactEffectLifetime, 0.01f, 0.5f));
 	}
 }
 

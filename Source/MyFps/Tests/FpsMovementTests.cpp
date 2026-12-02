@@ -18,6 +18,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "EnhancedPlayerInput.h"
@@ -313,6 +314,36 @@ namespace FpsMovementTests
 		}
 
 		~FShotRecorder() { World->RemoveOnActorSpawnedHandler(Handle); }
+	};
+
+	struct FImpactRecorder
+	{
+		UWorld* World;
+		UClass* EffectClass;
+		UClass* GrenadeEffectClass;
+		FDelegateHandle Handle;
+		TArray<TWeakObjectPtr<AActor>> Effects;
+
+		explicit FImpactRecorder(UWorld* InWorld) : World(InWorld)
+		{
+			EffectClass = LoadClass<AActor>(nullptr, TEXT(
+				"/Game/Variant_Shooter/Blueprints/Pickups/Projectiles/BP_BulletImpactFire.BP_BulletImpactFire_C"));
+			GrenadeEffectClass = LoadClass<AActor>(nullptr, TEXT(
+				"/Game/Variant_Shooter/Blueprints/Pickups/Projectiles/BP_ShooterGrenadeExplosion.BP_ShooterGrenadeExplosion_C"));
+			Handle = World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda(
+				[this](AActor* Actor)
+				{
+					if ((EffectClass && Actor->IsA(EffectClass))
+						|| (GrenadeEffectClass && Actor->IsA(GrenadeEffectClass))) { Effects.Add(Actor); }
+				}));
+		}
+		~FImpactRecorder() { World->RemoveOnActorSpawnedHandler(Handle); }
+		int32 LiveCount() const
+		{
+			int32 Count = 0;
+			for (const TWeakObjectPtr<AActor>& Effect : Effects) { Count += Effect.IsValid() ? 1 : 0; }
+			return Count;
+		}
 	};
 
 	UInputMappingContext* GetWeaponContext(AArmedFpsCharacter* Character)
@@ -2635,6 +2666,7 @@ bool FFpsOwnerCollisionThrustTest::RunTest(const FString& Parameters)
 				UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
 				const int32 InitialIgnoreCount = Capsule->GetMoveIgnoreActors().Num();
 				FShotRecorder Recorder(Fixture.World);
+				FImpactRecorder Impacts(Fixture.World);
 				// Both runs process the same number of real input/CMC ticks.
 				Fixture.Key(EKeys::LeftMouseButton, bFiring);
 				AShooterProjectile* FirstProjectile = nullptr;
@@ -2713,6 +2745,7 @@ bool FFpsOwnerCollisionThrustTest::RunTest(const FString& Parameters)
 				         IsValid(FirstProjectile) && FirstCollision->GetCollisionEnabled() !=
 				         ECollisionEnabled::NoCollision
 				         && FirstProjectile->GetActorLocation().X - Start.X > 200);
+				TestEqual(TEXT("Ignored shooter sweep never produces a ghost impact flash"), Impacts.Effects.Num(), 0);
 				Fixture.Key(EKeys::LeftMouseButton, false);
 
 				if (Slot == 0 && !bMoving && IsValid(FirstProjectile))
@@ -2741,6 +2774,280 @@ bool FFpsOwnerCollisionThrustTest::RunTest(const FString& Parameters)
 				TestEqual(
 					TEXT("Destroying fired bullets restores shooter movement ignore list (no infinite-ammo leak)"),
 					Capsule->GetMoveIgnoreActors().Num(), InitialIgnoreCount);
+			}
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsBulletImpactSurfaceTest, "MyFps.Weapons.BulletImpact.SurfaceAndIndependentLifetime",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsBulletImpactSurfaceTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	for (int32 Slot : {0, 1})
+	{
+		for (bool bExplosive : {false, true})
+		{
+			for (bool bFloor : {false, true})
+			{
+				FMovementWorld Fixture;
+				if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+				AArmedFpsCharacter* Character = CastChecked<AArmedFpsCharacter>(Fixture.Character);
+				Fixture.RebuildInputMappings();
+				Character->SelectWeaponSlot(Slot);
+				AShooterWeapon* Weapon = Character->GetEquippedWeapon();
+				if (bExplosive) { TestTrue(TEXT("Real alternate ammo toggle"), Weapon->ToggleAmmoType()); }
+				Fixture.Controller->SetControlRotation(FRotator(bFloor ? -35 : 10, 0, 0));
+				FMinimalViewInfo View;
+				Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+				FShotRecorder Shots(Fixture.World);
+				FImpactRecorder Impacts(Fixture.World);
+				if (!TestNotNull(TEXT("Saved pure cosmetic fire puff class"), Impacts.EffectClass)) { return false; }
+				const int32 Ammo = Weapon->GetBulletCount();
+				Fixture.Key(EKeys::LeftMouseButton, true);
+				Fixture.Key(EKeys::LeftMouseButton, false);
+				if (!TestEqual(TEXT("Real pistol/rifle fires exactly one round"), Shots.Shots.Num(), 1)) { return false; }
+				TestEqual(TEXT("Visual does not consume extra ammo"), Weapon->GetBulletCount(), Ammo - 1);
+				AShooterProjectile* Bullet = Shots.Shots.Last().Projectile.Get();
+				if (!Bullet) { return false; }
+				USphereComponent* Sphere = Bullet->FindComponentByClass<USphereComponent>();
+				UProjectileMovementComponent* Movement = Bullet->FindComponentByClass<UProjectileMovementComponent>();
+				if (!Sphere || !Movement) { return false; }
+				if (!bFloor)
+				{
+					Fixture.AddBox(Bullet->GetActorLocation() + FVector(300, 0, 0), FVector(10, 1000, 1000));
+				}
+				FHitResult Surface;
+				FCollisionQueryParams Query;
+				Query.AddIgnoredActor(Bullet);
+				Query.AddIgnoredActor(Character);
+				if (!TestTrue(TEXT("Real swept sphere has a blocking wall/floor ahead"),
+					Fixture.World->SweepSingleByChannel(Surface, Bullet->GetActorLocation(),
+						Bullet->GetActorLocation() + Movement->Velocity * 0.15f, FQuat::Identity,
+						ECC_WorldDynamic, FCollisionShape::MakeSphere(Sphere->GetScaledSphereRadius()), Query)))
+				{
+					return false;
+				}
+				// Stop as soon as real ProjectileMovement hits, not a synthetic NotifyHit.
+				for (int32 Frame = 0; Frame < 20 && Impacts.Effects.IsEmpty(); ++Frame)
+				{
+					Fixture.WeaponStep(1.0f / 120);
+				}
+				if (!TestEqual(TEXT("First actual collision spawns one cosmetic burst"), Impacts.Effects.Num(), 1))
+				{
+					return false;
+				}
+				AActor* Effect = Impacts.Effects[0].Get();
+				if (!TestNotNull(TEXT("Live independent burst"), Effect)) { return false; }
+				TestTrue(TEXT("Bullet uses its dedicated fire puff, not the grenade effect"), Effect->IsA(Impacts.EffectClass));
+				TestTrue(TEXT("Burst is at surface impact + 1 cm outward, not sphere centre"),
+					Effect->GetActorLocation().Equals(Surface.ImpactPoint + Surface.ImpactNormal, 0.1f)
+					&& FVector::Dist(Effect->GetActorLocation(), Surface.Location) > 6.0f);
+				TestTrue(TEXT("Burst local X points along finite outward wall/floor normal"),
+					Effect->GetActorForwardVector().Equals(Surface.ImpactNormal, 0.001f));
+				const float ExpectedScale = bExplosive ? 0.1f : 0.05f;
+				const float MaxRadius = bExplosive ? 30.0f : 15.0f;
+				TestTrue(TEXT("Animated component preserves normal / doubled explosive actor scale"),
+					Effect->GetActorScale3D().Equals(FVector(ExpectedScale), 0.0001f));
+				TestFalse(TEXT("Cosmetic actor collision is disabled"), Effect->GetActorEnableCollision());
+				TInlineComponentArray<UPrimitiveComponent*> Primitives(Effect);
+				for (UPrimitiveComponent* Primitive : Primitives)
+				{
+					TestTrue(TEXT("Every visual primitive is collision-free"),
+						Primitive->GetCollisionEnabled() == ECollisionEnabled::NoCollision
+						&& !Primitive->IsSimulatingPhysics());
+				}
+				TestNull(TEXT("Effect is not owned by bullet"), Effect->GetOwner());
+				TestNull(TEXT("Effect is not attached to bullet or surface"), Effect->GetAttachParentActor());
+				const TWeakObjectPtr<AActor> WeakEffect(Effect);
+				Bullet->Destroy();
+				Fixture.WeaponStep(0.12f);
+				TestTrue(TEXT("Burst survives bullet destruction and animates independently"), WeakEffect.IsValid());
+				TestEqual(TEXT("No duplicate burst from the first bullet"), Impacts.Effects.Num(), 1);
+				if (WeakEffect.IsValid())
+				{
+					UStaticMeshComponent* Mesh = Effect->FindComponentByClass<UStaticMeshComponent>();
+					if (!TestNotNull(TEXT("Library fiery visual mesh"), Mesh)) { return false; }
+					const float Radius = Mesh->Bounds.BoxExtent.GetMax();
+					TestTrue(TEXT("Actual timeline grows a visible burst within normal / doubled radius cap"),
+						Radius > 2 && Radius <= MaxRadius + 0.1f);
+					AddInfo(FString::Printf(TEXT("Impact slot=%d explosive=%d floor=%d: scale=%.2f radius@0.12s=%.3f cm cap=%.0f cm"),
+						Slot, bExplosive, bFloor, Effect->GetActorScale3D().X, Radius, MaxRadius));
+				}
+				Fixture.WeaponStep(0.14f);
+				TestFalse(TEXT("Quarter-second burst expires, not a six-second fireball"), WeakEffect.IsValid());
+			}
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsBulletImpactStreamTest, "MyFps.Weapons.BulletImpact.MissesStreamAndGrenade",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsBulletImpactStreamTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = CastChecked<AArmedFpsCharacter>(Fixture.Character);
+	Fixture.RebuildInputMappings();
+	Character->SelectWeaponSlot(1);
+	AShooterWeapon* Weapon = Character->GetEquippedWeapon();
+	FShotRecorder Shots(Fixture.World);
+	FImpactRecorder Impacts(Fixture.World);
+	if (!Impacts.EffectClass) { return false; }
+	Fixture.Controller->SetControlRotation(FRotator(35, 0, 0));
+	FMinimalViewInfo View;
+	Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	Fixture.WeaponStep(0.12f);
+	for (const FRecordedShot& Shot : Shots.Shots)
+	{
+		if (AShooterProjectile* Bullet = Shot.Projectile.Get()) { Bullet->Destroy(); }
+	}
+	Fixture.WeaponStep(0.4f);
+	TestEqual(TEXT("Misses and destroyed in-flight bullets spawn no flash"), Impacts.Effects.Num(), 0);
+	Shots.Shots.Reset();
+	TestTrue(TEXT("Explosive automatic fire enabled"), Weapon->ToggleAmmoType());
+	TestEqual(TEXT("Existing explosive rifle cadence is 20 rounds/sec"), Weapon->GetRefireRate(), 0.05f);
+	Fixture.Controller->SetControlRotation(FRotator(10, 0, 0));
+	Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+	Fixture.AddBox(Character->GetActorLocation() + FVector(500, 0, 200), FVector(10, 1500, 1500));
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	int32 Peak = 0;
+	for (int32 Frame = 0; Frame < 144; ++Frame)
+	{
+		Fixture.WeaponStep(1.0f / 120);
+		Peak = FMath::Max(Peak, Impacts.LiveCount());
+		for (const TWeakObjectPtr<AActor>& WeakEffect : Impacts.Effects)
+		{
+			if (AActor* Effect = WeakEffect.Get())
+			{
+				TestTrue(TEXT("Every explosive stream impact stays at doubled actor scale"),
+					Effect->GetActorScale3D().Equals(FVector(0.1f), 0.0001f));
+				UStaticMeshComponent* Mesh = Effect->FindComponentByClass<UStaticMeshComponent>();
+				if (!TestNotNull(TEXT("Stream fire mesh"), Mesh)) { return false; }
+				TestTrue(TEXT("Explosive stream radius stays capped at 30 cm"),
+					Mesh->Bounds.BoxExtent.GetMax() <= 30.1f);
+				TestFalse(TEXT("Doubled burst remains collision-free"), Effect->GetActorEnableCollision());
+			}
+		}
+	}
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	Fixture.WeaponStep(0.1f);
+	TestTrue(TEXT("Real 20 rps stream produced many collisions"), Shots.Shots.Num() >= 24);
+	TestEqual(TEXT("One burst per actually fired round"), Impacts.Effects.Num(), Shots.Shots.Num());
+	TestTrue(TEXT("Short independent lifetime bounds active bursts under 20 rps"), Peak > 0 && Peak <= 7);
+	AddInfo(FString::Printf(TEXT("20 rps stream: %d shots, %d bursts, peak %d live"),
+		Shots.Shots.Num(), Impacts.Effects.Num(), Peak));
+	Fixture.WeaponStep(0.4f);
+	TestEqual(TEXT("Stream leaves no persistent fireballs"), Impacts.LiveCount(), 0);
+
+	Character->SelectWeaponSlot(2);
+	const FClassProperty* Hook = FindFProperty<FClassProperty>(AShooterProjectile::StaticClass(), TEXT("ImpactEffectClass"));
+	if (!Hook) { return false; }
+	const int32 Before = Impacts.Effects.Num();
+	const int32 ShotsBefore = Shots.Shots.Num();
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	if (!TestEqual(TEXT("Actual grenade launcher fired"), Shots.Shots.Num(), ShotsBefore + 1)) { return false; }
+	AShooterProjectile* Grenade = Shots.Shots.Last().Projectile.Get();
+	if (!Grenade) { return false; }
+	TestNull(TEXT("Grenade has no new impact hook"), Hook->GetObjectPropertyValue_InContainer(Grenade));
+	for (int32 Frame = 0; Frame < 60 && Impacts.Effects.Num() == Before; ++Frame)
+	{
+		Fixture.WeaponStep(1.0f / 120);
+	}
+	if (!TestEqual(TEXT("Grenade keeps exactly its original authored explosion"), Impacts.Effects.Num(), Before + 1))
+	{
+		return false;
+	}
+	AActor* GrenadeEffect = Impacts.Effects.Last().Get();
+	if (!TestNotNull(TEXT("Original grenade visual survives immediate grenade destruction"), GrenadeEffect)) { return false; }
+	TestTrue(TEXT("Grenade explosion retains full original scale, not the bullet flash"),
+		GrenadeEffect->GetActorScale3D().Equals(FVector::OneVector)
+		&& GrenadeEffect->IsA(Impacts.GrenadeEffectClass) && !GrenadeEffect->IsA(Impacts.EffectClass));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsBulletImpactSnapshotTest, "MyFps.Weapons.BulletImpact.AmmoAndWeaponSwitchSnapshot",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsBulletImpactSnapshotTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	const FFloatProperty* Scale = FindFProperty<FFloatProperty>(AShooterProjectile::StaticClass(), TEXT("ImpactEffectScale"));
+	if (!TestNotNull(TEXT("Impact scale property"), Scale)) { return false; }
+	for (int32 Slot : {0, 1})
+	{
+		for (bool bSwitchWeapon : {false, true})
+		{
+			FMovementWorld Fixture;
+			if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+			AArmedFpsCharacter* Character = CastChecked<AArmedFpsCharacter>(Fixture.Character);
+			Fixture.RebuildInputMappings();
+			Character->SelectWeaponSlot(Slot);
+			AShooterWeapon* Weapon = Character->GetEquippedWeapon();
+			Fixture.Controller->SetControlRotation(FRotator(10, 0, 0));
+			FMinimalViewInfo View;
+			Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+			UBoxComponent* Wall = Fixture.AddBox(Character->GetActorLocation() + FVector(500, 0, 200),
+				FVector(10, 1500, 1500));
+			FShotRecorder Shots(Fixture.World);
+			FImpactRecorder Impacts(Fixture.World);
+			if (!TestNotNull(TEXT("Saved impact class"), Impacts.EffectClass)) { return false; }
+			for (int32 Round = 0; Round < 3; ++Round)
+			{
+				// Each in-flight toggle leaves the next shot in the desired mode.
+				const bool bExplosive = Round == 1;
+				TestTrue(TEXT("Fire normal, explosive, then restored normal ammo"),
+					Weapon->GetAmmoType() == (bExplosive ? EShooterAmmoType::Explosive : EShooterAmmoType::Normal));
+				Fixture.WeaponStep(Weapon->GetRefireRate() + 0.02f);
+				Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+				const int32 BeforeShots = Shots.Shots.Num();
+				const int32 BeforeEffects = Impacts.Effects.Num();
+				Fixture.Key(EKeys::LeftMouseButton, true);
+				Fixture.Key(EKeys::LeftMouseButton, false);
+				if (!TestEqual(TEXT("Snapshot regression fires one real round"), Shots.Shots.Num(), BeforeShots + 1)) { return false; }
+				AShooterProjectile* Bullet = Shots.Shots.Last().Projectile.Get();
+				if (!TestNotNull(TEXT("Fired bullet still in flight"), Bullet)) { return false; }
+				const AShooterProjectile* Defaults = Bullet->GetClass()->GetDefaultObject<AShooterProjectile>();
+				TestEqual(TEXT("Saved Blueprint normal scale never compounds"), Scale->GetPropertyValue_InContainer(Defaults), 0.05f);
+				const float ExpectedScale = bExplosive ? 0.1f : 0.05f;
+				TestEqual(TEXT("Fired bullet snapshots scale after BP construction"),
+					Scale->GetPropertyValue_InContainer(Bullet), ExpectedScale);
+				TestEqual(TEXT("No collision before live mode toggle"), Impacts.Effects.Num(), BeforeEffects);
+				TestTrue(TEXT("Toggle equipped weapon while round is in flight"), Weapon->ToggleAmmoType());
+				if (bSwitchWeapon)
+				{
+					Character->SelectWeaponSlot(1 - Slot);
+					TestTrue(TEXT("Another gun equipped before collision"), Character->GetEquippedWeapon() != Weapon);
+				}
+				for (int32 Frame = 0; Frame < 30 && Impacts.Effects.Num() == BeforeEffects; ++Frame)
+				{
+					Fixture.WeaponStep(1.0f / 120);
+				}
+				if (!TestEqual(TEXT("Actual swept collision creates one snapshotted burst"),
+					Impacts.Effects.Num(), BeforeEffects + 1)) { return false; }
+				AActor* Effect = Impacts.Effects.Last().Get();
+				if (!TestNotNull(TEXT("Live snapshotted fire burst"), Effect)) { return false; }
+				TestTrue(TEXT("Actual hit uses fired ammo, not current ammo or equipped gun"),
+					Effect->IsA(Impacts.EffectClass)
+					&& Effect->GetActorScale3D().Equals(FVector(ExpectedScale), 0.0001f));
+				TestTrue(TEXT("Burst came from the real wall surface"),
+					FMath::IsNearlyEqual(Effect->GetActorLocation().X,
+						Wall->GetComponentLocation().X - Wall->GetScaledBoxExtent().X - 1, 0.1));
+				TestFalse(TEXT("Snapshotted burst is collision-free"), Effect->GetActorEnableCollision());
+				TestEqual(TEXT("In-flight changes leave Blueprint defaults unchanged"),
+					Scale->GetPropertyValue_InContainer(Defaults), 0.05f);
+				AddInfo(FString::Printf(TEXT("Snapshot slot=%d round=%d firedExplosive=%d switchedGun=%d actualScale=%.2f"),
+					Slot, Round, bExplosive, bSwitchWeapon, Effect->GetActorScale3D().X));
+				if (IsValid(Bullet)) { Bullet->Destroy(); }
+				if (bSwitchWeapon) { Character->SelectWeaponSlot(Slot); }
 			}
 		}
 	}
