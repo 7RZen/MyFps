@@ -400,6 +400,12 @@ bool AMyFpsCharacter::TryStartSlide()
 		EndSlide();
 		return false;
 	}
+	// Boost only a confirmed slide, preserving velocity direction. Refresh both
+	// walking caps so the first CMC tick retains the boosted entry speed.
+	constexpr float SlideStartSpeedMultiplier = 1.5f;
+	Movement->Velocity *= SlideStartSpeedMultiplier;
+	SlideEntrySpeed = Movement->Velocity.Size2D();
+	UpdateMovementSpeed();
 	return true;
 }
 

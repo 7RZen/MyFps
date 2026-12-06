@@ -39,35 +39,35 @@ AShooterProjectile::AShooterProjectile()
 
 void AShooterProjectile::ConfigureAmmo(bool bExplosive, float AlternateRadius)
 {
-	//	if (bAmmoConfigured || IsActorInitialized())
-	//	{
-	//		UE_LOG(LogMyFps, Error, TEXT("%s: ammo must be configured once during deferred spawn."), *GetName());
-	//		return;
-	//	}
-	//	bAmmoConfigured = true;
-	//	bAlternateAmmo = bExplosive;
-	//	AmmoExplosionRadius = FMath::Max(1.0f, AlternateRadius);
-	//}
-	//
-	//void AShooterProjectile::PostInitializeComponents()
-	//{
-	//	// Native and Blueprint construction have finished; never alter the class defaults.
-	//	if (bAmmoConfigured && bAlternateAmmo)
-	//	{
-	//		constexpr float AlternateAmmoMultiplier = 2.0f;
-	//		HitDamage *= AlternateAmmoMultiplier;
-	//		ImpactEffectScale *= AlternateAmmoMultiplier;
-	//		if (!bExplodeOnHit) { ExplosionRadius = AmmoExplosionRadius; }
-	//		bExplodeOnHit = true;
-	//	}
-	//	Super::PostInitializeComponents();
-	//}
-	//
-	//void AShooterProjectile::BeginPlay()
-	//{
-	//	// Movement ignores are directional. A hand-animated muzzle can spawn inside
-	//	// the shooter: ignoring only its pawn on our sweep still lets its movement
-	//	// capsule depenetrate against this projectile and shove the shooter.
+	if (bAmmoConfigured || IsActorInitialized())
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: ammo must be configured once during deferred spawn."), *GetName());
+		return;
+	}
+	bAmmoConfigured = true;
+	bAlternateAmmo = bExplosive;
+	AmmoExplosionRadius = FMath::Max(1.0f, AlternateRadius);
+}
+
+void AShooterProjectile::PostInitializeComponents()
+{
+	// Native and Blueprint construction have finished; never alter the class defaults.
+	if (bAmmoConfigured && bAlternateAmmo)
+	{
+		constexpr float AlternateAmmoMultiplier = 2.0f;
+		HitDamage *= AlternateAmmoMultiplier;
+		ImpactEffectScale *= AlternateAmmoMultiplier;
+		if (!bExplodeOnHit) { ExplosionRadius = AmmoExplosionRadius; }
+		bExplodeOnHit = true;
+	}
+	Super::PostInitializeComponents();
+}
+
+void AShooterProjectile::BeginPlay()
+{
+	// Movement ignores are directional. A hand-animated muzzle can spawn inside
+	// the shooter: ignoring only its pawn on our sweep still lets its movement
+	// capsule depenetrate against this projectile and shove the shooter.
 	// Set up both directions before Blueprint BeginPlay can run movement queries.
 	if (APawn* Shooter = GetInstigator())
 	{

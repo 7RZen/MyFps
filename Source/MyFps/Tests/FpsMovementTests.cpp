@@ -419,6 +419,84 @@ bool FFpsStanceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsSlideStartBoostTest, "MyFps.Movement.SlideStartSpeedBoost",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsSlideStartBoostTest::RunTest(const FString& Parameters)
+{
+	FpsMovementTests::FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AMyFpsCharacter* Character = Fixture.Character;
+	UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+	Movement->Velocity = FVector::ZeroVector;
+	TestFalse(TEXT("Stationary slide rejected"), Character->TryStartSlide());
+	TestTrue(TEXT("Rejected stationary slide leaves velocity unchanged"), Movement->Velocity.IsZero());
+	TestTrue(TEXT("Rejected slide leaves standing stance"), Character->GetMovementStance() == EFpsMovementStance::Standing);
+
+	const float EntrySpeeds[] = {550.0f, 800.0f, 900.0f};
+	const float BoostedSpeeds[] = {825.0f, 1200.0f, 1350.0f};
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(EntrySpeeds); ++Index)
+	{
+		Character->ResetAdvancedMovementInput();
+		// Diagonal and opposite actor-forward: the boost must not redirect movement.
+		const FVector EntryVelocity(EntrySpeeds[Index] * -0.6f, EntrySpeeds[Index] * 0.8f, 0.0f);
+		Movement->Velocity = EntryVelocity;
+		if (!TestTrue(TEXT("Eligible grounded slide starts"), Character->TryStartSlide())) { return false; }
+		const FVector BoostedVelocity = Movement->Velocity;
+		TestTrue(FString::Printf(TEXT("%.0f cm/s immediately boosts to %.0f cm/s"), EntrySpeeds[Index], BoostedSpeeds[Index]),
+			FMath::IsNearlyEqual(BoostedVelocity.Size2D(), BoostedSpeeds[Index], 0.01f));
+		TestTrue(TEXT("Boost preserves original velocity direction"),
+			BoostedVelocity.GetSafeNormal().Equals(EntryVelocity.GetSafeNormal(), 0.000001f));
+		TestTrue(TEXT("Walking cap includes boost"), FMath::IsNearlyEqual(Movement->MaxWalkSpeed, BoostedSpeeds[Index], 0.01f));
+		TestTrue(TEXT("Crouched CMC cap includes boost"), FMath::IsNearlyEqual(Movement->GetMaxSpeed(), BoostedSpeeds[Index], 0.01f));
+		TestFalse(TEXT("Already sliding cannot start again"), Character->TryStartSlide());
+		TestTrue(TEXT("Repeated start does not stack boost"), Movement->Velocity.Equals(BoostedVelocity, 0.000001f));
+
+		Fixture.Step(1.0f / 120, true);
+		const FVector AfterTick = Movement->Velocity;
+		TestTrue(TEXT("First native CMC tick keeps boost with normal braking"),
+			AfterTick.Size2D() > EntrySpeeds[Index] && AfterTick.Size2D() < BoostedSpeeds[Index]);
+		TestTrue(TEXT("Native slide tick preserves direction"),
+			AfterTick.GetSafeNormal().Equals(EntryVelocity.GetSafeNormal(), 0.000001f));
+		TestFalse(TEXT("Ticked slide still rejects another start"), Character->TryStartSlide());
+		TestTrue(TEXT("Ticked slide cannot reapply boost"), Movement->Velocity.Equals(AfterTick, 0.000001f));
+	}
+
+	Character->ResetAdvancedMovementInput();
+	Movement->Velocity = FVector(549, 0, 0);
+	const FVector SlowVelocity = Movement->Velocity;
+	TestFalse(TEXT("Boost cannot make an ineligible speed eligible"), Character->TryStartSlide());
+	TestTrue(TEXT("Rejected slow slide leaves velocity unchanged"), Movement->Velocity.Equals(SlowVelocity));
+
+	// Exercise native Crouch's rare expansion failure after slide eligibility:
+	// the live requested height exceeds standing, and a real ceiling blocks it.
+	const float CrouchHeight = Character->CrouchCapsuleHalfHeight;
+	const float StandingHeight = Character->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+	Character->CrouchCapsuleHalfHeight = StandingHeight + 24.0f;
+	UBoxComponent* Ceiling = Fixture.AddBox(
+		FVector(Character->GetActorLocation().X, Character->GetActorLocation().Y, Fixture.BaseZ() + StandingHeight * 2 + 18),
+		FVector(300, 300, 10));
+	Movement->Velocity = FVector(480, 640, 0);
+	const FVector BlockedVelocity = Movement->Velocity;
+	const float GroundFriction = Movement->GroundFriction;
+	const float Braking = Movement->BrakingDecelerationWalking;
+	const float MaxAcceleration = Movement->MaxAcceleration;
+	TestFalse(TEXT("Collision-blocked native crouch expansion rejects slide"), Character->TryStartSlide());
+	TestFalse(TEXT("Failed expansion never confirms crouch"), Character->IsCrouched());
+	TestTrue(TEXT("Failed crouch receives no boost"), Movement->Velocity.Equals(BlockedVelocity));
+	TestTrue(TEXT("Failed slide restores standing"), Character->GetMovementStance() == EFpsMovementStance::Standing);
+	TestEqual(TEXT("Failed slide restores capsule height"), Character->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight(), StandingHeight);
+	TestEqual(TEXT("Failed slide restores friction"), Movement->GroundFriction, GroundFriction);
+	TestEqual(TEXT("Failed slide restores braking"), Movement->BrakingDecelerationWalking, Braking);
+	TestEqual(TEXT("Failed slide restores acceleration"), Movement->MaxAcceleration, MaxAcceleration);
+	TestEqual(TEXT("Failed slide restores walking cap"), Movement->MaxWalkSpeed, Character->RunMovementSpeed);
+	Character->CrouchCapsuleHalfHeight = CrouchHeight;
+	Ceiling->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TestTrue(TEXT("Valid slide after failure starts"), Character->TryStartSlide());
+	TestTrue(TEXT("Next valid slide gets exactly one boost"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 1200.0f, 0.01f));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsSlideDistanceTest, "MyFps.Movement.SlideDistanceIncrease",
                                  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -439,7 +517,7 @@ bool FFpsSlideDistanceTest::RunTest(const FString& Parameters)
 		Movement->Velocity = FVector(EntrySpeed, 0, 0);
 		const FVector Start = Character->GetActorLocation();
 		if (!TestTrue(TEXT("Grounded run/sprint slide starts"), Character->TryStartSlide())) { return 0.0; }
-		TestTrue(TEXT("Slide tuning preserves entry speed"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), EntrySpeed, 0.01f));
+		TestTrue(TEXT("Both slide profiles receive the same entry boost"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), EntrySpeed * 1.5f, 0.01f));
 		int32 Frames = 0;
 		while (Character->GetMovementStance() == EFpsMovementStance::Sliding && Frames * FrameTime < 4.0f)
 		{
@@ -493,11 +571,12 @@ bool FFpsSlideTest::RunTest(const FString& Parameters)
 	};
 	Movement->Velocity = FVector(800, 0, 0);
 	TestTrue(TEXT("Fast grounded slide accepted"), Character->TryStartSlide());
+	TestTrue(TEXT("Slide immediately boosts 800 to 1200"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 1200.0f, 0.01f));
 	const FVector Start = Character->GetActorLocation();
 	Fixture.Step(0.2f, true);
 	TestTrue(TEXT("Slide carries real momentum"), Character->GetActorLocation().X - Start.X > 100.0f);
 	TestTrue(TEXT("Slide decays without crouch-speed clamping or input acceleration"),
-	         Movement->Velocity.Size2D() > 300.0f && Movement->Velocity.Size2D() < 800.0f);
+	         Movement->Velocity.Size2D() > 300.0f && Movement->Velocity.Size2D() < 1200.0f);
 	Movement->Velocity = FVector(100, 0, 0);
 	Fixture.Step(0.01f);
 	TestTrue(TEXT("Low speed exits slide"), Character->GetMovementStance() != EFpsMovementStance::Sliding);

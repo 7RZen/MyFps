@@ -4,7 +4,7 @@ using UnrealBuildTool;
 
 public class MyFpsTarget : TargetRules
 {
-	public MyFpsTarget(TargetInfo Target) : base(Target)
+	public MyFpsTarget(TargetInfo target) : base(target)
 	{
 		Type = TargetType.Game;
 		DefaultBuildSettings = BuildSettingsVersion.V7;
