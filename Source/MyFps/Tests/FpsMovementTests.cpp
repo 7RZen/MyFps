@@ -5,6 +5,8 @@
 #include "Misc/AutomationTest.h"
 #include "MyFpsCharacter.h"
 #include "ArmedFpsCharacter.h"
+#include "Variant_Shooter/AI/ShooterAIController.h"
+#include "Variant_Shooter/AI/ShooterNPC.h"
 #include "Variant_Shooter/Weapons/ShooterWeapon.h"
 #include "Variant_Shooter/Weapons/ShooterProjectile.h"
 #include "MyFpsPlayerController.h"
@@ -31,12 +33,18 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "GameFramework/WorldSettings.h"
 #include "InputAction.h"
 #include "InputKeyEventArgs.h"
 #include "InputMappingContext.h"
 #include "Misc/CoreDelegates.h"
+#include "Perception/AIPerceptionComponent.h"
+#include "Perception/AISenseConfig_Sight.h"
+#include "Perception/AISense_Damage.h"
+#include "Perception/AISense_Hearing.h"
+#include "Perception/AISense_Sight.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
 
@@ -53,7 +61,7 @@ namespace FpsMovementTests
 		uint64 SavedFrameCounter = GFrameCounter;
 		bool bUsedWeaponWorldTick = false;
 
-		FMovementWorld()
+		explicit FMovementWorld(bool bEnableAI = false)
 			: LocalPlayer(nullptr)
 		{
 			UClass* CharacterClass = LoadClass<AMyFpsCharacter>(nullptr,
@@ -69,7 +77,7 @@ namespace FpsMovementTests
 			const UWorld::InitializationValues Values = UWorld::InitializationValues()
 			                                            .AllowAudioPlayback(false).RequiresHitProxies(false).
 			                                            CreatePhysicsScene(true)
-			                                            .CreateNavigation(false).CreateAISystem(false).CreateFXSystem(
+			                                            .CreateNavigation(bEnableAI).CreateAISystem(bEnableAI).CreateFXSystem(
 				                                            false)
 			                                            .EnableTraceCollision(true).SetTransactional(false);
 			World = UWorld::CreateWorld(EWorldType::Game, false, NAME_None, nullptr, true,
@@ -95,6 +103,10 @@ namespace FpsMovementTests
 			if (Character)
 			{
 				Controller->Possess(Character);
+				if (bEnableAI)
+				{
+					Character->SetPlayerState(World->SpawnActor<APlayerState>());
+				}
 				World->GetWorldSettings()->NotifyBeginPlay();
 				Character->PawnClientRestart();
 				Step(0.1f);
@@ -1039,6 +1051,108 @@ bool FFpsQuantumAnimationTest::RunTest(const FString& Parameters)
 		Body->GetRelativeTransform().Equals(OriginalMeshTransform, 0.001f));
 	TestFalse(TEXT("No animation root motion accumulated"), Anim->ConsumeExtractedRootMotion(1.0f).bHasRootMotion);
 	CheckPoseAndCamera();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsGuardSensesTest, "MyFps.Guards.SightHearingAndCover",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsGuardSensesTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture(/*bEnableAI=*/true);
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	if (!TestTrue(TEXT("Perception source is a human player"), Fixture.Character->IsPlayerControlled())) { return false; }
+
+	UClass* GuardClass = LoadClass<AShooterNPC>(nullptr,
+		TEXT("/Game/Variant_Shooter/Blueprints/AI/BP_ShooterNPC.BP_ShooterNPC_C"));
+	if (!TestNotNull(TEXT("Saved guard Blueprint"), GuardClass)) { return false; }
+
+	const FTransform GuardTransform(FVector(900.0, 0.0, 98.0));
+	AShooterNPC* Guard = Fixture.World->SpawnActorDeferred<AShooterNPC>(GuardClass, GuardTransform, nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (!TestNotNull(TEXT("Guard spawned"), Guard)) { return false; }
+	Guard->Tags.Add(TEXT("PostOfficeGuard"));
+	Guard->FinishSpawning(GuardTransform);
+	if (!Guard->GetController()) { Guard->SpawnDefaultController(); }
+	AShooterAIController* GuardController = Cast<AShooterAIController>(Guard->GetController());
+	if (!TestNotNull(TEXT("Saved guard AI controller"), GuardController)) { return false; }
+	UAIPerceptionComponent* Perception = GuardController->GetAIPerceptionComponent();
+	if (!TestNotNull(TEXT("Guard perception"), Perception)) { return false; }
+	const UAISenseConfig_Sight* SightConfig = Perception->GetSenseConfig<UAISenseConfig_Sight>();
+	if (!TestNotNull(TEXT("Saved guard sight sense"), SightConfig)) { return false; }
+	TestEqual(TEXT("Human-like wide forward cone, measured on either side"),
+	          SightConfig->PeripheralVisionAngleDegrees, 85.0f);
+
+	Fixture.Character->Tags.AddUnique(TEXT("Player"));
+	Guard->GetCharacterMovement()->DisableMovement();
+	FShotRecorder Recorder(Fixture.World);
+	const auto FaceForward = [Guard, GuardController]
+	{
+		Guard->SetActorRotation(FRotator::ZeroRotator);
+		GuardController->SetControlRotation(FRotator::ZeroRotator);
+	};
+	const auto SeesPlayer = [&] { return Perception->HasActiveStimulus(*Fixture.Character,
+		UAISense::GetSenseID<UAISense_Sight>()); };
+	const auto HearsPlayer = [&] { return Perception->HasActiveStimulus(*Fixture.Character,
+		UAISense::GetSenseID<UAISense_Hearing>()); };
+
+	FaceForward();
+	Fixture.WeaponStep(0.5f);
+	TestFalse(TEXT("Stationary player behind the guard is outside its vision"), SeesPlayer());
+	TestNull(TEXT("Guard does not target the quiet player behind it"), GuardController->GetCurrentTarget());
+	TestEqual(TEXT("Guard does not fire into the rear blind spot"), Recorder.Shots.Num(), 0);
+	TestFalse(TEXT("A stationary player emits no footsteps"), HearsPlayer());
+
+	UBoxComponent* Wall = Fixture.AddBox(FVector(1050.0, 0.0, 150.0), FVector(30.0, 600.0, 150.0));
+	Fixture.Character->SetActorLocation(FVector(1250.0, 0.0, 98.0), false, nullptr, ETeleportType::TeleportPhysics);
+	Fixture.Controller->SetControlRotation(FRotator(0.0, 90.0, 0.0));
+	Fixture.RebuildInputMappings();
+	Fixture.WeaponStep(0.15f);
+	TestFalse(TEXT("Moving the test pawn into position does not emit a footstep"), HearsPlayer());
+	Fixture.Key(EKeys::W, true);
+	Fixture.WeaponStep(0.6f);
+	Fixture.Key(EKeys::W, false);
+	Fixture.Character->GetCharacterMovement()->StopMovementImmediately();
+	TestTrue(TEXT("Running footsteps are audible through nearby cover"), HearsPlayer());
+	TestNull(TEXT("Footsteps do not make a hidden player a live target"), GuardController->GetCurrentTarget());
+	Perception->ForgetActor(Fixture.Character);
+
+	Wall->GetOwner()->SetActorLocation(FVector(1400.0, 0.0, 150.0));
+	const FVector HiddenPosition(1900.0, 0.0, 98.0);
+	Fixture.Character->SetActorLocation(HiddenPosition, false, nullptr, ETeleportType::TeleportPhysics);
+	FaceForward();
+	Fixture.WeaponStep(0.5f);
+	TestFalse(TEXT("Wall blocks a player straight ahead"), SeesPlayer());
+	TestNull(TEXT("A stationary hidden player is not targeted"), GuardController->GetCurrentTarget());
+
+	UAISense_Damage::ReportDamageEvent(Fixture.World, Guard, Fixture.Character, 1.0f,
+		HiddenPosition, Guard->GetActorLocation());
+	Fixture.WeaponStep(0.25f);
+	TestNull(TEXT("Damage perception alone cannot acquire a hidden player"), GuardController->GetCurrentTarget());
+
+	Fixture.Controller->SetControlRotation(FRotator(45.0, 0.0, 0.0));
+	Fixture.Key(EKeys::LeftMouseButton, true);
+	Fixture.Key(EKeys::LeftMouseButton, false);
+	Fixture.WeaponStep(0.45f);
+	TestEqual(TEXT("Only the player fires while the wall blocks vision"), Recorder.Shots.Num(), 1);
+	TestTrue(TEXT("Guard hears the real gunshot 10 meters away behind a wall"), HearsPlayer());
+	TestNull(TEXT("Hearing does not supply a live target through cover"), GuardController->GetCurrentTarget());
+
+	Wall->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	FaceForward();
+	Fixture.WeaponStep(1.0f);
+	TestTrue(TEXT("Guard sees a player in front as cover clears"), SeesPlayer());
+	TestTrue(TEXT("Successful sight acquires the player"), GuardController->GetCurrentTarget() == Fixture.Character);
+	TestTrue(TEXT("Guard fires after visual acquisition"), Recorder.Shots.Num() > 1);
+
+	Wall->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	Fixture.WeaponStep(0.45f);
+	TestFalse(TEXT("Guard loses sight when player returns behind cover"), SeesPlayer());
+	TestNull(TEXT("Lost sight clears live targeting even with remembered sound"), GuardController->GetCurrentTarget());
+	const int32 ShotsAfterLoss = Recorder.Shots.Num();
+	Fixture.WeaponStep(0.8f);
+	TestEqual(TEXT("Guard stops firing after losing sight"), Recorder.Shots.Num(), ShotsAfterLoss);
 	return true;
 }
 

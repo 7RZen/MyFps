@@ -186,6 +186,7 @@ private:
 	bool CanUseAdvancedMovement() const;
 	void UpdateStance();
 	void UpdateMovementSpeed();
+	void UpdatePlayerFootstepNoise(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity);
 	void EndSlide();
 	void CreateMovementInput();
 	void InstallMovementContext();
@@ -251,6 +252,8 @@ private:
 	float SlideElapsed = 0.0f;
 	float SlideEntrySpeed = 0.0f;
 	float CurrentViewDrop = 0.0f;
+	float FootstepDistance = 0.0f;
+	EFpsMovementStance LastFootstepStance = EFpsMovementStance::Standing;
 	FVector InitialCameraRelativeLocation = FVector::ZeroVector;
 
 	// Only physics temporarily changed by a slide are saved; speed is stance-dependent.

@@ -8,6 +8,7 @@
 
 class UStateTreeAIComponent;
 class UAIPerceptionComponent;
+class UAISenseConfig_Sight;
 struct FAIStimulus;
 
 DECLARE_DELEGATE_TwoParams(FShooterPerceptionUpdatedDelegate, AActor*, const FAIStimulus&);
@@ -23,11 +24,11 @@ class MYFPS_API AShooterAIController : public AAIController
 
 	/** Runs the behavior StateTree for this NPC */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
-	UStateTreeAIComponent* StateTreeAI;
+	TObjectPtr<UStateTreeAIComponent> StateTreeAI;
 
 	/** Detects other actors through sight, hearing and other senses */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
-	UAIPerceptionComponent* AIPerception;
+	TObjectPtr<UAIPerceptionComponent> AIPerception;
 
 protected:
 	/** Team tag for pawn friend or foe identification */
@@ -35,7 +36,15 @@ protected:
 	FName TeamTag = FName("Enemy");
 
 	/** Enemy currently being targeted */
-	TObjectPtr<AActor> TargetEnemy;
+	TWeakObjectPtr<AActor> TargetEnemy;
+
+	/** Restore authored sight settings if this controller later possesses a template NPC. */
+	UPROPERTY(Transient)
+	TObjectPtr<UAISenseConfig_Sight> TemplateSightConfig;
+
+	bool bPostOfficeSightConfigured = false;
+	void ConfigurePostOfficePerception();
+	void RestoreTemplatePerception();
 
 public:
 	/** Called when an AI perception has been updated. StateTree task delegate hook */
@@ -50,6 +59,8 @@ public:
 protected:
 	/** Pawn initialization */
 	virtual void OnPossess(APawn* InPawn) override;
+	virtual void OnUnPossess() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	/** Called when the possessed pawn dies */
 	UFUNCTION()
@@ -63,7 +74,13 @@ public:
 	void ClearCurrentTarget();
 
 	/** Returns the targeted enemy */
-	AActor* GetCurrentTarget() const { return TargetEnemy; };
+	AActor* GetCurrentTarget() const;
+
+	/** Only tagged Post Office guards use sight-exclusive targeting. */
+	bool UsesStrictPostOfficePerception() const;
+
+	/** Queries only the sight stimulus, never hearing/damage or a remembered actor location. */
+	bool IsActorCurrentlySeen(AActor* Actor) const;
 
 protected:
 	/** Called when the AI perception component updates a perception on a given actor */

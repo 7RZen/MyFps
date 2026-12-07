@@ -18,6 +18,9 @@
 #include "GameFramework/PlayerController.h"
 #include "Misc/CoreDelegates.h"
 #include "MyFps.h"
+#include "ArmedFpsCharacter.h"
+#include "PostOfficePerception.h"
+#include "Perception/AISense_Hearing.h"
 
 AMyFpsCharacter::AMyFpsCharacter()
 {
@@ -428,6 +431,7 @@ void AMyFpsCharacter::EndSlide()
 
 void AMyFpsCharacter::ResetAdvancedMovementInput()
 {
+	FootstepDistance = 0.0f;
 	if (!bEnableAdvancedMovement)
 	{
 		return;
@@ -470,6 +474,66 @@ void AMyFpsCharacter::MovementUpdated(float DeltaSeconds, FVector OldLocation, F
 		}
 	}
 	UpdateStance();
+	UpdatePlayerFootstepNoise(DeltaSeconds, OldLocation, OldVelocity);
+}
+
+void AMyFpsCharacter::UpdatePlayerFootstepNoise(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
+{
+	const UCharacterMovementComponent* Movement = GetCharacterMovement();
+	const EFpsMovementStance Stance = GetMovementStance();
+	const float Speed = GetVelocity().Size2D();
+	const float OldSpeed = OldVelocity.Size2D();
+	const float Distance = FVector::Dist2D(OldLocation, GetActorLocation());
+	// Use actual travel, not input-held time: blocked/stationary players and moving platforms must not emit steps.
+	// Reject teleport/depenetration jumps instead of turning them into a loud footstep at the destination.
+	if (!HasAuthority() || !IsA<AArmedFpsCharacter>() || !IsPlayerControlled()
+		|| !ActorHasTag(PostOfficePerception::PlayerTag)
+		|| !Movement->IsMovingOnGround() || Stance == EFpsMovementStance::Sliding
+		|| DeltaSeconds <= 0.0f || Speed < 20.0f || Distance <= UE_KINDA_SMALL_NUMBER
+		|| Distance > FMath::Max(Speed, OldSpeed) * DeltaSeconds * 1.5f + 5.0f)
+	{
+		FootstepDistance = 0.0f;
+		return;
+	}
+	if (LastFootstepStance != Stance)
+	{
+		FootstepDistance = 0.0f;
+		LastFootstepStance = Stance;
+	}
+
+	float Range;
+	float StepDistance;
+	if (Stance == EFpsMovementStance::Prone)
+	{
+		Range = FMath::Lerp(25.0f, 75.0f, FMath::Clamp(Speed / 100.0f, 0.0f, 1.0f));
+		StepDistance = 70.0f;
+	}
+	else if (Stance == EFpsMovementStance::Crouched)
+	{
+		Range = FMath::Lerp(50.0f, 150.0f, FMath::Clamp(Speed / 180.0f, 0.0f, 1.0f));
+		StepDistance = 90.0f;
+	}
+	else if (bWalkHeld || Speed <= 220.0f)
+	{
+		Range = FMath::Lerp(100.0f, 200.0f, FMath::Clamp(Speed / 220.0f, 0.0f, 1.0f));
+		StepDistance = 100.0f;
+	}
+	else if (Speed <= 600.0f)
+	{
+		Range = FMath::Lerp(200.0f, 700.0f, (Speed - 220.0f) / 380.0f);
+		StepDistance = 140.0f;
+	}
+	else
+	{
+		Range = FMath::Lerp(700.0f, 1000.0f, FMath::Clamp((Speed - 600.0f) / 300.0f, 0.0f, 1.0f));
+		StepDistance = 170.0f;
+	}
+	FootstepDistance += Distance;
+	if (FootstepDistance >= StepDistance)
+	{
+		FootstepDistance = FMath::Fmod(FootstepDistance, StepDistance);
+		UAISense_Hearing::ReportNoiseEvent(this, GetActorLocation(), 1.0f, this, Range, PostOfficePerception::FootstepTag);
+	}
 }
 
 void AMyFpsCharacter::CapsuleHit(UPrimitiveComponent* HitComponent, AActor* OtherActor,
@@ -486,6 +550,7 @@ void AMyFpsCharacter::CapsuleHit(UPrimitiveComponent* HitComponent, AActor* Othe
 void AMyFpsCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode)
 {
 	Super::OnMovementModeChanged(PrevMovementMode, PreviousCustomMode);
+	FootstepDistance = 0.0f;
 	if (bMovementInitialized)
 	{
 		if (GetCharacterMovement()->IsMovingOnGround())

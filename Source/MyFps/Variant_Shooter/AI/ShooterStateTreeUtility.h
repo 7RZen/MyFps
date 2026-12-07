@@ -343,6 +343,10 @@ struct FStateTreeSenseEnemiesInstanceData
 
 	UPROPERTY(EditAnywhere)
 	float LastStimulusTime = 0.0f;
+
+	/** Strict-mode hearing memory is a snapshot, not a live target; unrelated forgetting is ignored. */
+	UPROPERTY(Transient)
+	TWeakObjectPtr<AActor> InvestigatedActor;
 };
 
 /**

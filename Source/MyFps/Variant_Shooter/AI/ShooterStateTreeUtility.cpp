@@ -7,12 +7,26 @@
 #include "Camera/CameraComponent.h"
 #include "AIController.h"
 #include "Perception/AIPerceptionComponent.h"
+#include "Perception/AISense_Sight.h"
+#include "Perception/AISense_Hearing.h"
+#include "PostOfficePerception.h"
+#include "MyFps.h"
 #include "ShooterAIController.h"
 #include "StateTreeAsyncExecutionContext.h"
 
 bool FStateTreeLineOfSightToTargetCondition::TestCondition(FStateTreeExecutionContext& Context) const
 {
 	const FInstanceDataType& InstanceData = Context.GetInstanceData(*this);
+
+	if (IsValid(InstanceData.Character) && InstanceData.Character->ActorHasTag(PostOfficePerception::GuardTag))
+	{
+		const AShooterAIController* Controller = Cast<AShooterAIController>(InstanceData.Character->GetController());
+		if (!Controller || Controller->GetCurrentTarget() != InstanceData.Target
+			|| !Controller->IsActorCurrentlySeen(InstanceData.Target))
+		{
+			return !InstanceData.bMustHaveLineOfSight;
+		}
+	}
 
 	// ensure the target is valid
 	if (!IsValid(InstanceData.Target))
@@ -87,6 +101,14 @@ EStateTreeRunStatus FStateTreeFaceActorTask::EnterState(FStateTreeExecutionConte
 {
 	// get the instance data
 	FInstanceDataType& InstanceData = Context.GetInstanceData(*this);
+
+	if (const AShooterAIController* ShooterController = Cast<AShooterAIController>(InstanceData.Controller);
+		ShooterController && ShooterController->UsesStrictPostOfficePerception()
+		&& (ShooterController->GetCurrentTarget() != InstanceData.ActorToFaceTowards
+			|| !ShooterController->IsActorCurrentlySeen(InstanceData.ActorToFaceTowards)))
+	{
+		return EStateTreeRunStatus::Failed;
+	}
 
 	// set the AI Controller's focus
 	InstanceData.Controller->SetFocus(InstanceData.ActorToFaceTowards);
@@ -212,6 +234,19 @@ EStateTreeRunStatus FStateTreeSenseEnemiesTask::EnterState(FStateTreeExecutionCo
 	// get the instance data
 	FInstanceDataType& InstanceData = Context.GetInstanceData(*this);
 
+	if (!IsValid(InstanceData.Controller) || !IsValid(InstanceData.Character))
+	{
+		UE_LOG(LogMyFps, Error, TEXT("Sense Enemies requires a valid Shooter controller and NPC context."));
+		return EStateTreeRunStatus::Failed;
+	}
+	if (InstanceData.Controller->UsesStrictPostOfficePerception())
+	{
+		InstanceData.TargetActor = nullptr;
+		InstanceData.InvestigatedActor.Reset();
+		InstanceData.LastStimulusStrength = 0.0f;
+		InstanceData.Controller->ClearCurrentTarget();
+	}
+
 	// bind the perception updated delegate on the controller
 	InstanceData.Controller->OnShooterPerceptionUpdated.BindLambda(
 		[WeakContext = Context.MakeWeakExecutionContext()](AActor* SensedActor, const FAIStimulus& Stimulus)
@@ -220,6 +255,51 @@ EStateTreeRunStatus FStateTreeSenseEnemiesTask::EnterState(FStateTreeExecutionCo
 			const FStateTreeStrongExecutionContext StrongContext = WeakContext.MakeStrongExecutionContext();
 			if (FInstanceDataType* LambdaInstanceData = StrongContext.GetInstanceDataPtr<FInstanceDataType>())
 			{
+				if (!IsValid(SensedActor) || !IsValid(LambdaInstanceData->Controller)
+					|| !IsValid(LambdaInstanceData->Character)) { return; }
+				if (LambdaInstanceData->Controller->UsesStrictPostOfficePerception())
+				{
+					if (Stimulus.Type == UAISense::GetSenseID<UAISense_Sight>())
+					{
+						if (Stimulus.WasSuccessfullySensed()
+							&& LambdaInstanceData->Controller->IsActorCurrentlySeen(SensedActor))
+						{
+							LambdaInstanceData->Controller->SetCurrentTarget(SensedActor);
+							LambdaInstanceData->TargetActor = SensedActor;
+							LambdaInstanceData->InvestigatedActor.Reset();
+							StrongContext.BroadcastDelegate(LambdaInstanceData->OnSeeEnemyDelegate);
+						}
+						else if (!Stimulus.WasSuccessfullySensed() && SensedActor == LambdaInstanceData->TargetActor)
+						{
+							LambdaInstanceData->TargetActor = nullptr;
+							LambdaInstanceData->Controller->ClearCurrentTarget();
+							StrongContext.BroadcastDelegate(LambdaInstanceData->OnForgetEnemyDelegate);
+						}
+						return;
+					}
+
+					const APawn* Player = Cast<APawn>(SensedActor);
+					if (Stimulus.Type != UAISense::GetSenseID<UAISense_Hearing>()
+						|| !Stimulus.WasSuccessfullySensed() || Stimulus.IsExpired() || Stimulus.Strength <= 0.0f
+						|| !Player || !Player->IsPlayerControlled() || !Player->ActorHasTag(PostOfficePerception::PlayerTag)
+						|| (Stimulus.Tag != PostOfficePerception::GunfireTag && Stimulus.Tag != PostOfficePerception::FootstepTag)
+						|| !FAISystem::IsValidLocation(Stimulus.StimulusLocation)
+						|| Stimulus.StimulusLocation.ContainsNaN())
+					{
+						return;
+					}
+					// Visible enemies take precedence. Hearing never performs an actor-location lookup or LOS trace.
+					if (LambdaInstanceData->Controller->IsActorCurrentlySeen(LambdaInstanceData->TargetActor)) { return; }
+					LambdaInstanceData->TargetActor = nullptr;
+					LambdaInstanceData->Controller->ClearCurrentTarget();
+					LambdaInstanceData->InvestigatedActor = SensedActor;
+					LambdaInstanceData->InvestigateLocation = Stimulus.StimulusLocation;
+					LambdaInstanceData->LastStimulusStrength = Stimulus.Strength;
+					LambdaInstanceData->LastStimulusTime = LambdaInstanceData->Character->GetWorld()->GetTimeSeconds();
+					StrongContext.BroadcastDelegate(LambdaInstanceData->OnInvestigateLocationDelegate);
+					return;
+				}
+
 				// have we sensed the enemy directly?
 				if (SensedActor->ActorHasTag(LambdaInstanceData->SenseTag))
 				{
@@ -318,6 +398,22 @@ EStateTreeRunStatus FStateTreeSenseEnemiesTask::EnterState(FStateTreeExecutionCo
 			const FStateTreeStrongExecutionContext StrongContext = WeakContext.MakeStrongExecutionContext();
 			if (FInstanceDataType* LambdaInstanceData = StrongContext.GetInstanceDataPtr<FInstanceDataType>())
 			{
+				if (!IsValid(LambdaInstanceData->Controller)) { return; }
+				if (LambdaInstanceData->Controller->UsesStrictPostOfficePerception())
+				{
+					// Full forgetting is only a fallback for our visible target or heard source.
+					if (SensedActor == LambdaInstanceData->TargetActor
+						|| (!IsValid(LambdaInstanceData->TargetActor) && SensedActor == LambdaInstanceData->InvestigatedActor.Get()))
+					{
+						LambdaInstanceData->TargetActor = nullptr;
+						LambdaInstanceData->InvestigatedActor.Reset();
+						LambdaInstanceData->LastStimulusStrength = 0.0f;
+						LambdaInstanceData->Controller->ClearCurrentTarget();
+						StrongContext.BroadcastDelegate(LambdaInstanceData->OnForgetEnemyDelegate);
+					}
+					return;
+				}
+
 				// reset the stimulus strength
 				LambdaInstanceData->LastStimulusStrength = 0.0f;
 
@@ -363,8 +459,17 @@ void FStateTreeSenseEnemiesTask::ExitState(FStateTreeExecutionContext& Context,
 	FInstanceDataType& InstanceData = Context.GetInstanceData(*this);
 
 	// unbind the perception delegates
-	InstanceData.Controller->OnShooterPerceptionUpdated.Unbind();
-	InstanceData.Controller->OnShooterPerceptionForgotten.Unbind();
+	if (IsValid(InstanceData.Controller))
+	{
+		InstanceData.Controller->OnShooterPerceptionUpdated.Unbind();
+		InstanceData.Controller->OnShooterPerceptionForgotten.Unbind();
+		if (InstanceData.Controller->UsesStrictPostOfficePerception())
+		{
+			InstanceData.TargetActor = nullptr;
+			InstanceData.InvestigatedActor.Reset();
+			InstanceData.Controller->ClearCurrentTarget();
+		}
+	}
 }
 
 #if WITH_EDITOR

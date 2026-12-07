@@ -44,6 +44,7 @@ protected:
 	FName DeathTag = FName("Dead");
 
 	/** Pointer to the equipped weapon */
+	UPROPERTY(Transient)
 	TObjectPtr<AShooterWeapon> Weapon;
 
 	/** Type of weapon to spawn for this character */
@@ -75,7 +76,7 @@ protected:
 	float MaxAimOffsetZ = -60.0f;
 
 	/** Actor currently being targeted */
-	TObjectPtr<AActor> CurrentAimTarget;
+	TWeakObjectPtr<AActor> CurrentAimTarget;
 
 	/** If true, this character is currently shooting its weapon */
 	bool bIsShooting = false;
@@ -146,4 +147,7 @@ public:
 
 	/** Signals this character to stop shooting */
 	void StopShooting();
+
+	/** Guards must still have an active sight target at every shot, including timer-driven refires. */
+	bool CanShootCurrentTarget() const;
 };

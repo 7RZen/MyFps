@@ -3,6 +3,9 @@
 
 #include "Variant_Shooter/AI/ShooterNPC.h"
 #include "ShooterWeapon.h"
+#include "ShooterAIController.h"
+#include "PostOfficePerception.h"
+#include "MyFps.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Kismet/KismetMathLibrary.h"
@@ -23,10 +26,18 @@ void AShooterNPC::BeginPlay()
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
 	Weapon = GetWorld()->SpawnActor<AShooterWeapon>(WeaponClass, GetActorTransform(), SpawnParams);
+	if (!IsValid(Weapon))
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: failed to spawn NPC weapon %s."), *GetName(), *GetNameSafe(WeaponClass.Get()));
+	}
 }
 
 void AShooterNPC::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (ActorHasTag(PostOfficePerception::GuardTag))
+	{
+		StopShooting();
+	}
 	Super::EndPlay(EndPlayReason);
 
 	// clear the death timer
@@ -84,16 +95,21 @@ void AShooterNPC::UpdateWeaponHUD(int32 CurrentAmmo, int32 MagazineSize)
 
 FVector AShooterNPC::GetWeaponTargetLocation()
 {
+	if (ActorHasTag(PostOfficePerception::GuardTag) && !CanShootCurrentTarget())
+	{
+		// Never consult a lost target's live transform, even before the StateTree has exited shooting.
+		StopShooting();
+	}
 	// start aiming from the camera location
 	const FVector AimSource = GetFirstPersonCameraComponent()->GetComponentLocation();
 
 	FVector AimDir, AimTarget = FVector::ZeroVector;
 
 	// do we have an aim target?
-	if (CurrentAimTarget)
+	if (AActor* AimActor = CurrentAimTarget.Get())
 	{
 		// target the actor location
-		AimTarget = CurrentAimTarget->GetActorLocation();
+		AimTarget = AimActor->GetActorLocation();
 
 		// apply a vertical offset to target head/feet
 		AimTarget.Z += FMath::RandRange(MinAimOffsetZ, MaxAimOffsetZ);
@@ -196,6 +212,23 @@ void AShooterNPC::DeferredDestruction()
 
 void AShooterNPC::StartShooting(AActor* ActorToShoot)
 {
+	if (ActorHasTag(PostOfficePerception::GuardTag))
+	{
+		const AShooterAIController* ShooterController = Cast<AShooterAIController>(GetController());
+		if (!HasAuthority() || bIsDead || !IsValid(ActorToShoot) || !ShooterController
+			|| ShooterController->GetCurrentTarget() != ActorToShoot
+			|| !ShooterController->IsActorCurrentlySeen(ActorToShoot))
+		{
+			StopShooting();
+			return;
+		}
+	}
+	if (!IsValid(Weapon))
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: cannot start shooting without an equipped weapon."), *GetName());
+		StopShooting();
+		return;
+	}
 	// save the aim target
 	CurrentAimTarget = ActorToShoot;
 
@@ -211,6 +244,22 @@ void AShooterNPC::StopShooting()
 	// lower the flag
 	bIsShooting = false;
 
+	if (ActorHasTag(PostOfficePerception::GuardTag))
+	{
+		CurrentAimTarget.Reset();
+	}
 	// signal the weapon
-	Weapon->StopFiring();
+	if (IsValid(Weapon))
+	{
+		Weapon->StopFiring();
+	}
+}
+
+bool AShooterNPC::CanShootCurrentTarget() const
+{
+	if (!ActorHasTag(PostOfficePerception::GuardTag)) { return true; }
+	const AShooterAIController* ShooterController = Cast<AShooterAIController>(GetController());
+	AActor* AimActor = CurrentAimTarget.Get();
+	return HasAuthority() && !bIsDead && bIsShooting && IsValid(AimActor)
+		&& ShooterController && ShooterController->GetCurrentTarget() == AimActor;
 }

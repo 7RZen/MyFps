@@ -19,6 +19,9 @@
 #include "MyFps.h"
 #include "MyFpsCharacter.h"
 #include "ArmedFpsCharacter.h"
+#include "ShooterNPC.h"
+#include "PostOfficePerception.h"
+#include "Perception/AISense_Hearing.h"
 
 AShooterWeapon::AShooterWeapon()
 {
@@ -199,8 +202,20 @@ void AShooterWeapon::Fire()
 		return; // A holder callback may have switched/destroyed/disabled the weapon.
 	}
 
-	// make noise so the AI perception system can hear us
-	MakeNoise(ShotLoudness, PawnOwner.Get(), PawnOwner->GetActorLocation(), ShotNoiseRange, NoiseOwnerTag);
+	// Exactly one gunshot event. Keep template/NPC noise authored; tagged players use a bounded snapshot.
+	if (Cast<AArmedFpsCharacter>(PawnOwner.Get()) && PawnOwner->IsPlayerControlled()
+		&& PawnOwner->ActorHasTag(PostOfficePerception::PlayerTag))
+	{
+		if (HasAuthority())
+		{
+			UAISense_Hearing::ReportNoiseEvent(this, PawnOwner->GetActorLocation(), 1.0f, PawnOwner.Get(),
+			                                  PostOfficePerception::GunfireRange, PostOfficePerception::GunfireTag);
+		}
+	}
+	else
+	{
+		MakeNoise(ShotLoudness, PawnOwner.Get(), PawnOwner->GetActorLocation(), ShotNoiseRange, NoiseOwnerTag);
+	}
 	if (!CanFire()) { StopFiring(); return; } // The last round must not leave a firing flag/timer.
 
 	// are we full auto?
@@ -305,6 +320,11 @@ IShooterWeaponHolder* AShooterWeapon::GetWeaponOwner() const
 
 bool AShooterWeapon::CanFire() const
 {
+	if (const AShooterNPC* NPC = Cast<AShooterNPC>(PawnOwner.Get());
+		NPC && !NPC->CanShootCurrentTarget())
+	{
+		return false;
+	}
 	return CanUseAmmo() && !bReloading && (!bManualMagazineReload || CurrentBullets > 0);
 }
 

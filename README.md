@@ -11,6 +11,7 @@ MyFps is a single-player first-person shooter prototype built with Unreal Engine
 - **Ammunition:** finite magazines with unlimited reserve ammunition. Normal and explosive ammo modes are available; explosive ammo deals double damage, fires at twice the rate, and takes twice as long to reload.
 - **Wrist computer:** press Tab to raise the left arm and check health, the selected weapon, magazine count, ammo type and weapon status on the translucent display. Press Tab again to lower it.
 - **Impacts:** pistol and rifle bullets show a small fiery visual on surface impacts. Explosive-ammo impact visuals scale with their increased damage.
+- **Post Office guards:** guards patrol and investigate gunshots or nearby footsteps. They need a clear view in their forward field of vision to shoot. Walking and staying low make less noise than running.
 
 ## Keyboard and mouse
 
