@@ -6,20 +6,27 @@
 
 class UTextBlock;
 
-/** Local armed-player status only; no Blueprint asset or shared shooter HUD dependency. */
+/** Noninteractive physical wrist display. Class name retained for existing native references. */
 UCLASS()
 class MYFPS_API UFpsWeaponStatusWidget : public UUserWidget
 {
 	GENERATED_BODY()
 
+public:
+	/** Called by the local character before the component's render tick; no second UI ticker. */
+	void RefreshStatus();
+
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
-	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 private:
-	void RefreshStatus();
-
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> StatusText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> HealthText;
+
+	bool bLoggedOwnerError = false;
+	bool bLoggedWeaponError = false;
 };

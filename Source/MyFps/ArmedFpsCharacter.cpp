@@ -2,6 +2,9 @@
 #include "MyFps.h"
 #include "Variant_Shooter/Weapons/ShooterWeapon.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/WidgetComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "QuantumLocomotionAnimInstance.h"
 #include "Camera/CameraComponent.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -13,7 +16,6 @@
 #include "InputMappingContext.h"
 #include "Misc/CoreDelegates.h"
 #include "TimerManager.h"
-#include "Engine/GameViewportClient.h"
 #include "Variant_Shooter/UI/FpsWeaponStatusWidget.h"
 
 AArmedFpsCharacter::AArmedFpsCharacter()
@@ -23,6 +25,29 @@ AArmedFpsCharacter::AArmedFpsCharacter()
 	ThirdPersonWeaponSocket = TEXT("hand_r");
 	StartingWeaponClasses.SetNum(3);
 	WeaponSlotPresentation.SetNum(3);
+
+	WristComputerComponent = CreateDefaultSubobject<UWidgetComponent>(TEXT("WristComputer"));
+	WristComputerComponent->SetupAttachment(GetFirstPersonMesh(), TEXT("lowerarm_l"));
+	WristComputerComponent->SetWidgetSpace(EWidgetSpace::World);
+	WristComputerComponent->SetBlendMode(EWidgetBlendMode::Transparent);
+	WristComputerComponent->SetBackgroundColor(FLinearColor::Transparent);
+	WristComputerComponent->SetDrawSize(FVector2D(640, 360));
+	WristComputerComponent->SetDrawAtDesiredSize(false);
+	WristComputerComponent->SetPivot(FVector2D(0.5, 0.5));
+	WristComputerComponent->SetRelativeScale3D(FVector(0.025)); // 16 x 9 cm.
+	WristComputerComponent->SetOnlyOwnerSee(true);
+	WristComputerComponent->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::FirstPerson);
+	WristComputerComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	WristComputerComponent->SetGenerateOverlapEvents(false);
+	WristComputerComponent->SetCanEverAffectNavigation(false);
+	WristComputerComponent->SetCastShadow(false);
+	WristComputerComponent->SetWindowFocusable(false);
+	WristComputerComponent->SetManuallyRedraw(false);
+	WristComputerComponent->SetRedrawTime(0.0f);
+	WristComputerComponent->SetTickWhenOffscreen(true);
+	WristComputerComponent->SetTickMode(ETickMode::Disabled);
+	WristComputerComponent->SetVisibility(false);
+	WristComputerComponent->SetHiddenInGame(true);
 }
 
 void AArmedFpsCharacter::BeginPlay()
@@ -77,15 +102,15 @@ void AArmedFpsCharacter::BeginPlay()
 	}
 	OnCharacterMovementUpdated.AddUniqueDynamic(this, &AArmedFpsCharacter::ReconcileWeaponInput);
 	WeaponDeactivationHandle = FCoreDelegates::ApplicationWillDeactivateDelegate.AddUObject(
-		this, &AArmedFpsCharacter::ResetWeaponInput);
+		this, &AArmedFpsCharacter::ResetLocalInput);
 	WeaponBackgroundHandle = FCoreDelegates::ApplicationWillEnterBackgroundDelegate.AddUObject(
-		this, &AArmedFpsCharacter::ResetWeaponInput);
+		this, &AArmedFpsCharacter::ResetLocalInput);
 	CreateWeaponStatusWidget();
 }
 
 void AArmedFpsCharacter::EndPlay(EEndPlayReason::Type EndPlayReason)
 {
-	ResetWeaponInput();
+	ResetLocalInput();
 	RemoveWeaponStatusWidget();
 	RemoveWeaponContext();
 	ClearWeaponBindings();
@@ -461,6 +486,7 @@ void AArmedFpsCharacter::SelectLauncher() { if (CanUseWeaponInput()) { SelectWea
 
 void AArmedFpsCharacter::ReconcileWeaponInput(float DeltaSeconds, FVector OldLocation, FVector OldVelocity)
 {
+	ReconcileWristComputer();
 	if (!CanUseWeaponInput())
 	{
 		ResetWeaponInput();
@@ -515,6 +541,9 @@ void AArmedFpsCharacter::CreateWeaponInput()
 	WeaponReloadAction = NewObject<UInputAction>(this, TEXT("FPS_ReloadOrAmmo"), RF_Transient);
 	WeaponReloadAction->ValueType = EInputActionValueType::Boolean;
 	WeaponInputContext->MapKey(WeaponReloadAction, EKeys::R);
+	WristComputerAction = NewObject<UInputAction>(this, TEXT("FPS_WristComputer"), RF_Transient);
+	WristComputerAction->ValueType = EInputActionValueType::Boolean;
+	WeaponInputContext->MapKey(WristComputerAction, EKeys::Tab);
 	const FKey Keys[] = {EKeys::One, EKeys::Two, EKeys::Three};
 	for (int32 Slot = 0; Slot < 3; ++Slot)
 	{
@@ -558,6 +587,12 @@ void AArmedFpsCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 		                                           &AArmedFpsCharacter::ReloadCompleted).GetHandle());
 		WeaponBindingHandles.Add(Input->BindAction(WeaponReloadAction, ETriggerEvent::Canceled, this,
 		                                           &AArmedFpsCharacter::ReloadCanceled).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WristComputerAction, ETriggerEvent::Started, this,
+		                                           &AArmedFpsCharacter::WristComputerStarted).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WristComputerAction, ETriggerEvent::Completed, this,
+		                                           &AArmedFpsCharacter::WristComputerReleased).GetHandle());
+		WeaponBindingHandles.Add(Input->BindAction(WristComputerAction, ETriggerEvent::Canceled, this,
+		                                           &AArmedFpsCharacter::ResetWristComputer).GetHandle());
 		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[0], ETriggerEvent::Started, this,
 		                                           &AArmedFpsCharacter::SelectPistol).GetHandle());
 		WeaponBindingHandles.Add(Input->BindAction(WeaponSelectionActions[1], ETriggerEvent::Started, this,
@@ -608,16 +643,17 @@ void AArmedFpsCharacter::WeaponMappingsRebuilt()
 		ReconcileWeaponInput(0, FVector::ZeroVector, FVector::ZeroVector);
 		return;
 	}
-	ResetWeaponInput();
+	ResetLocalInput();
 }
 
 void AArmedFpsCharacter::WeaponMappingRemoved(const UInputMappingContext* MappingContext)
 {
-	if (MappingContext == WeaponInputContext) { ResetWeaponInput(); }
+	if (MappingContext == WeaponInputContext) { ResetLocalInput(); }
 }
 
 void AArmedFpsCharacter::RemoveWeaponContext()
 {
+	ResetWristComputer();
 	if (UEnhancedInputLocalPlayerSubsystem* Subsystem = WeaponInputSubsystem.Get())
 	{
 		Subsystem->ControlMappingsRebuiltDelegate.RemoveDynamic(this, &AArmedFpsCharacter::WeaponMappingsRebuilt);
@@ -630,6 +666,7 @@ void AArmedFpsCharacter::RemoveWeaponContext()
 
 void AArmedFpsCharacter::ClearWeaponBindings()
 {
+	ResetWristComputer();
 	if (UEnhancedInputComponent* Input = BoundWeaponInput.Get())
 	{
 		for (uint32 Handle : WeaponBindingHandles) { Input->RemoveBindingByHandle(Handle); }
@@ -640,7 +677,7 @@ void AArmedFpsCharacter::ClearWeaponBindings()
 
 void AArmedFpsCharacter::PawnClientRestart()
 {
-	ResetWeaponInput();
+	ResetLocalInput();
 	Super::PawnClientRestart();
 	InstallWeaponContext();
 	CreateWeaponStatusWidget();
@@ -648,7 +685,7 @@ void AArmedFpsCharacter::PawnClientRestart()
 
 void AArmedFpsCharacter::UnPossessed()
 {
-	ResetWeaponInput();
+	ResetLocalInput();
 	RemoveWeaponStatusWidget();
 	RemoveWeaponContext();
 	ClearWeaponBindings();
@@ -658,15 +695,18 @@ void AArmedFpsCharacter::UnPossessed()
 void AArmedFpsCharacter::DisableInput(APlayerController* PlayerController)
 {
 	Super::DisableInput(PlayerController);
-	if (!InputEnabled()) { ResetWeaponInput(); }
+	if (!InputEnabled()) { ResetLocalInput(); }
 }
 
 void AArmedFpsCharacter::CreateWeaponStatusWidget()
 {
+	if (!bLoadoutInitialized) { return; }
 	APlayerController* PC = Cast<APlayerController>(Controller);
 	ULocalPlayer* Player = PC && PC->IsLocalPlayerController() ? PC->GetLocalPlayer() : nullptr;
-	// Headless worlds have a real LocalPlayer but no viewport; do not construct HUD there.
-	if (!Player || !Player->ViewportClient || !Player->ViewportClient->Viewport) { return; }
+	// A World-space widget needs an owning local player, not a viewport HUD.
+	// UWidgetComponent itself skips rendering under NullRHI (including pose-test worlds).
+	if (!Player) { return; }
+	if (!ConfigureWristComputerMount()) { ResetWristComputer(); return; }
 	if (WeaponStatusWidget && WeaponStatusWidget->GetOwningPlayer() != PC) { RemoveWeaponStatusWidget(); }
 	if (!WeaponStatusWidget)
 	{
@@ -676,22 +716,190 @@ void AArmedFpsCharacter::CreateWeaponStatusWidget()
 			UE_LOG(LogMyFps, Error, TEXT("%s: could not create weapon status widget."), *GetName());
 			return;
 		}
-		if (!WeaponStatusWidget->AddToPlayerScreen())
-		{
-			UE_LOG(LogMyFps, Error, TEXT("%s: could not add weapon status to player screen."), *GetName());
-			RemoveWeaponStatusWidget();
-			return;
-		}
-		// SetPositionInViewport resets anchors to the top-left in UE 5.8.
-		// Apply the bottom-right anchor afterwards or negative margins hide the HUD.
-		WeaponStatusWidget->SetPositionInViewport(FVector2D(-24, -24), false);
-		WeaponStatusWidget->SetAnchorsInViewport(FAnchors(1.0f, 1.0f));
-		WeaponStatusWidget->SetAlignmentInViewport(FVector2D(1, 1));
+		WristComputerComponent->SetOwnerPlayer(Player);
+		WristComputerComponent->SetWidget(WeaponStatusWidget);
+		WristComputerComponent->AddTickPrerequisiteComponent(GetCharacterMovement());
 	}
 }
 
 void AArmedFpsCharacter::RemoveWeaponStatusWidget()
 {
+	ResetWristComputer();
+	if (WristComputerComponent)
+	{
+		WristComputerComponent->SetWidget(nullptr);
+		WristComputerComponent->SetOwnerPlayer(nullptr);
+		WristComputerComponent->RemoveTickPrerequisiteComponent(GetCharacterMovement());
+	}
 	if (WeaponStatusWidget) { WeaponStatusWidget->RemoveFromParent(); }
 	WeaponStatusWidget = nullptr;
+}
+
+void AArmedFpsCharacter::ResetLocalInput()
+{
+	ResetWeaponInput();
+	ResetWristComputer();
+}
+
+bool AArmedFpsCharacter::WasWristInputFlushed() const
+{
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	const FKeyState* State = PC && PC->PlayerInput ? PC->PlayerInput->GetKeyState(EKeys::Tab) : nullptr;
+	return State && State->bWasJustFlushed;
+}
+
+bool AArmedFpsCharacter::CanUseWristComputer() const
+{
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	return PC && PC->IsLocalPlayerController() && PC->PlayerInput && BoundWeaponInput.IsValid() && CanUseWeaponInput()
+		&& WeaponInputSubsystem.IsValid() && WeaponInputSubsystem->HasMappingContext(WeaponInputContext);
+}
+
+void AArmedFpsCharacter::SetWristComputerRaised(bool bRaised)
+{
+	bWristComputerRaised = bRaised;
+	if (bRaised && WeaponStatusWidget) { WeaponStatusWidget->RefreshStatus(); }
+	WristComputerComponent->SetVisibility(bRaised);
+	WristComputerComponent->SetHiddenInGame(!bRaised);
+	// The component alone paces rendering; no timers, second status ticker or deferred redraw requests.
+	WristComputerComponent->SetTickMode(bRaised ? ETickMode::Enabled : ETickMode::Disabled);
+}
+
+void AArmedFpsCharacter::ResetWristComputer()
+{
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	bRequireWristRelease |= bWristPressHeld || (PC && PC->IsInputKeyDown(EKeys::Tab)) || WasWristInputFlushed();
+	bWristPressHeld = false;
+	SetWristComputerRaised(false);
+}
+
+void AArmedFpsCharacter::WristComputerStarted()
+{
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	if (!CanUseWristComputer() || !PC->IsInputKeyDown(EKeys::Tab) || WasWristInputFlushed()
+		|| bWristPressHeld || bRequireWristRelease) { return; }
+	bWristPressHeld = true; // Started/rebuild/repeat cannot toggle again while physically down.
+	if (!WeaponStatusWidget) { CreateWeaponStatusWidget(); }
+	FTransform ForearmTarget;
+	FTransform HandLocal;
+	if (!WeaponStatusWidget || !GetWristComputerArmTarget(ForearmTarget, HandLocal))
+	{
+		UE_LOG(LogMyFps, Error, TEXT("%s: wrist computer unavailable; cannot raise its screen."), *GetName());
+		return;
+	}
+	SetWristComputerRaised(!bWristComputerRaised);
+}
+
+void AArmedFpsCharacter::WristComputerReleased()
+{
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	if (!PC || PC->IsInputKeyDown(EKeys::Tab) || WasWristInputFlushed())
+	{
+		ResetWristComputer(); // Synthesized completion is not a new physical press.
+		return;
+	}
+	bWristPressHeld = bRequireWristRelease = false;
+}
+
+void AArmedFpsCharacter::ReconcileWristComputer()
+{
+	if (!CanUseWristComputer() || WasWristInputFlushed())
+	{
+		ResetWristComputer();
+		return;
+	}
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	if (!PC->IsInputKeyDown(EKeys::Tab))
+	{
+		bWristPressHeld = bRequireWristRelease = false;
+	}
+	if (bWristComputerRaised)
+	{
+		FTransform ForearmTarget;
+		FTransform HandLocal;
+		if (!GetWristComputerArmTarget(ForearmTarget, HandLocal))
+		{
+			UE_LOG(LogMyFps, Error, TEXT("%s: wrist computer lost its mount or valid view goal; closing screen."), *GetName());
+			ResetWristComputer();
+			return;
+		}
+		if (WeaponStatusWidget) { WeaponStatusWidget->RefreshStatus(); }
+	}
+}
+
+bool AArmedFpsCharacter::ConfigureWristComputerMount()
+{
+	check(IsInGameThread());
+	USkeletalMeshComponent* Follower = GetFirstPersonMesh();
+	const USkeletalMesh* Asset = Follower ? Follower->GetSkeletalMeshAsset() : nullptr;
+	const int32 LowerIndex = Follower ? Follower->GetBoneIndex(TEXT("lowerarm_l")) : INDEX_NONE;
+	const int32 HandIndex = Follower ? Follower->GetBoneIndex(TEXT("hand_l")) : INDEX_NONE;
+	bWristMountValid = Asset && LowerIndex != INDEX_NONE && HandIndex != INDEX_NONE
+		&& Follower->GetParentBone(TEXT("lowerarm_l")) == TEXT("upperarm_l")
+		&& Follower->GetParentBone(TEXT("hand_l")) == TEXT("lowerarm_l")
+		&& Follower->LeaderPoseComponent.Get() == GetMesh()
+		&& GetMesh()->GetAnimClass() == UQuantumLocomotionAnimInstance::StaticClass()
+		&& !WristComputerMountCorrection.ContainsNaN();
+	if (bWristMountValid)
+	{
+		const FReferenceSkeleton& Ref = Asset->GetRefSkeleton();
+		const FVector ToHand = Ref.GetRefBonePose()[HandIndex].GetTranslation();
+		// Derive dorsal up from the reference body's +Z, expressed in this bone's frame.
+		FTransform LowerRef = Ref.GetRefBonePose()[LowerIndex];
+		for (int32 Parent = Ref.GetParentIndex(LowerIndex); Parent != INDEX_NONE; Parent = Ref.GetParentIndex(Parent))
+		{
+			LowerRef *= Ref.GetRefBonePose()[Parent];
+		}
+		const FVector Along = ToHand.GetSafeNormal();
+		const FVector Up = FVector::VectorPlaneProject(
+			LowerRef.InverseTransformVectorNoScale(FVector::UpVector), Along).GetSafeNormal();
+		bWristMountValid = !Along.IsNearlyZero() && !Up.IsNearlyZero();
+		if (bWristMountValid)
+		{
+			// Widget +X faces out of the dorsal forearm. Screen-right is -Y in UE's
+			// widget quad, so put that axis toward the hand (left elbow stays outside).
+			const FQuat MountRotation = FRotationMatrix::MakeFromXY(Up, -Along).ToQuat();
+			WristComputerBoneMount = WristComputerMountCorrection
+				* FTransform(MountRotation, ToHand * 0.7 + Up * 6.0);
+			WristComputerBoneMount.SetScale3D(FVector::OneVector);
+			WristComputerComponent->AttachToComponent(Follower,
+				FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("lowerarm_l"));
+			WristComputerComponent->SetRelativeTransform(WristComputerBoneMount);
+			WristComputerComponent->SetRelativeScale3D(FVector(0.025));
+			// Keep screen and saved no-head mesh in the same projection/scale path.
+			WristComputerComponent->SetFirstPersonPrimitiveType(Follower->FirstPersonPrimitiveType);
+			bWristMountValid = WristComputerComponent->GetAttachParent() == Follower
+				&& WristComputerComponent->GetAttachSocketName() == TEXT("lowerarm_l");
+		}
+	}
+	if (!bWristMountValid && !bLoggedWristMountError)
+	{
+		UE_LOG(LogMyFps, Error,
+			TEXT("%s: wrist computer requires a valid upperarm_l -> lowerarm_l -> hand_l no-head leader-pose follower and native Quantum body; screen hidden."),
+			*GetName());
+		bLoggedWristMountError = true;
+	}
+	return bWristMountValid;
+}
+
+bool AArmedFpsCharacter::GetWristComputerArmTarget(FTransform& OutForearm, FTransform& OutHandLocal) const
+{
+	check(IsInGameThread());
+	const UCameraComponent* Camera = GetFirstPersonCameraComponent();
+	const USkeletalMesh* Asset = GetMesh()->GetSkeletalMeshAsset();
+	const int32 HandIndex = GetMesh()->GetBoneIndex(TEXT("hand_l"));
+	if (!bWristMountValid || !Camera || !Asset || HandIndex == INDEX_NONE
+		|| WristComputerComponent->GetAttachParent() != GetFirstPersonMesh()
+		|| WristComputerComponent->GetAttachSocketName() != TEXT("lowerarm_l")
+		|| GetFirstPersonMesh()->LeaderPoseComponent.Get() != GetMesh()
+		|| WristComputerRaisedScreenTransform.ContainsNaN()) { return false; }
+	const FQuat ViewRotation = Camera->bUsePawnControlRotation
+		? GetViewRotation().Quaternion() : Camera->GetComponentQuat();
+	const FTransform View(ViewRotation, Camera->GetComponentLocation());
+	FTransform ScreenWorld = WristComputerRaisedScreenTransform * View;
+	ScreenWorld.SetScale3D(FVector::OneVector);
+	OutForearm = (WristComputerBoneMount.Inverse() * ScreenWorld)
+		.GetRelativeTransform(GetMesh()->GetComponentTransform());
+	OutHandLocal = Asset->GetRefSkeleton().GetRefBonePose()[HandIndex];
+	return !OutForearm.ContainsNaN() && !OutHandLocal.ContainsNaN();
 }

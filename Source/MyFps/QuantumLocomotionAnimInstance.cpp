@@ -27,10 +27,70 @@ namespace
 		float AimAlpha = 0.0f;
 		bool bAimTargetValid = false;
 		bool bLoggedCompactChainError = false;
+		FTransform WristForearm = FTransform::Identity;
+		FTransform WristHandLocal = FTransform::Identity;
+		int32 LeftUpperArmIndex = INDEX_NONE;
+		int32 LeftLowerArmIndex = INDEX_NONE;
+		int32 LeftHandIndex = INDEX_NONE;
+		float WristAlpha = 0.0f;
+		bool bWristTargetValid = false;
+		bool bLoggedLeftCompactChainError = false;
 
 		explicit FQuantumLocomotionProxy(UAnimInstance* Instance)
 			: FAnimSingleNodeInstanceProxy(Instance)
 		{
+		}
+
+		void ApplyWristPose(FPoseContext& Output)
+		{
+			if (!bWristTargetValid || WristAlpha <= ZERO_ANIMWEIGHT_THRESH) { return; }
+			const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+			const FCompactPoseBoneIndex Upper = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(LeftUpperArmIndex));
+			const FCompactPoseBoneIndex Lower = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(LeftLowerArmIndex));
+			const FCompactPoseBoneIndex Hand = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(LeftHandIndex));
+			if (Upper == INDEX_NONE || Lower == INDEX_NONE || Hand == INDEX_NONE
+				|| Bones.GetParentBoneIndex(Lower) != Upper || Bones.GetParentBoneIndex(Hand) != Lower)
+			{
+				if (!bLoggedLeftCompactChainError)
+				{
+					UE_LOG(LogMyFps, Warning,
+						TEXT("Quantum wrist computer: left arm chain absent in evaluated LOD; keeping locomotion pose."));
+					bLoggedLeftCompactChainError = true;
+				}
+				return;
+			}
+
+			FCSPose<FCompactPose> Pose;
+			Pose.InitPose(Output.Pose);
+			FTransform UpperTransform = Pose.GetComponentSpaceTransform(Upper);
+			FTransform LowerTransform = Pose.GetComponentSpaceTransform(Lower);
+			FTransform HandTransform = Pose.GetComponentSpaceTransform(Hand);
+			const FTransform DesiredHand = WristHandLocal * WristForearm;
+			const FVector Shoulder = UpperTransform.GetLocation();
+			const double Reach = FVector::Distance(Shoulder, LowerTransform.GetLocation())
+				+ FVector::Distance(LowerTransform.GetLocation(), HandTransform.GetLocation());
+			const FVector Effector = Shoulder
+				+ (DesiredHand.GetLocation() - Shoulder).GetClampedToMaxSize(Reach * 0.98);
+			AnimationCore::SolveTwoBoneIK(UpperTransform, LowerTransform, HandTransform,
+				WristForearm.GetLocation(), Effector, false, 1.0, 1.0);
+
+			// Keep the solved joint locations/limb lengths. Correct only forearm twist to face
+			// the physical screen toward the view; align the reference hand axis with the
+			// solved direction first so this never detaches the hand from its forearm.
+			const FVector DesiredAxis = WristForearm.TransformVectorNoScale(
+				WristHandLocal.GetTranslation()).GetSafeNormal();
+			const FVector SolvedAxis = (HandTransform.GetLocation() - LowerTransform.GetLocation()).GetSafeNormal();
+			if (DesiredAxis.IsNearlyZero() || SolvedAxis.IsNearlyZero()) { return; }
+			const FQuat ForearmRotation = FQuat::FindBetweenNormals(DesiredAxis, SolvedAxis)
+				* WristForearm.GetRotation();
+			LowerTransform.SetRotation(ForearmRotation.GetNormalized());
+			HandTransform.SetRotation((ForearmRotation * WristHandLocal.GetRotation()).GetNormalized());
+			const FBoneTransform ArmTransforms[] = {
+				FBoneTransform(Upper, UpperTransform), FBoneTransform(Lower, LowerTransform),
+				FBoneTransform(Hand, HandTransform)
+			};
+			Pose.LocalBlendCSBoneTransforms(MakeArrayView(ArmTransforms), WristAlpha);
+			FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
 		}
 
 		virtual bool Evaluate(FPoseContext& Output) override
@@ -59,6 +119,7 @@ namespace
 						       ));
 						bLoggedCompactChainError = true;
 					}
+					ApplyWristPose(Output); // A missing right-arm LOD must not gate the independent left arm.
 					return bEvaluated;
 				}
 
@@ -83,6 +144,7 @@ namespace
 				Pose.LocalBlendCSBoneTransforms(MakeArrayView(ArmTransforms), AimAlpha);
 				FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
 			}
+			if (bEvaluated) { ApplyWristPose(Output); }
 			return bEvaluated;
 		}
 	};
@@ -157,6 +219,8 @@ void UQuantumLocomotionAnimInstance::NativeInitializeAnimation()
 	LandingTimeRemaining = 0.0f;
 	GetProxyOnGameThread<FQuantumLocomotionProxy>().AimAlpha = 0.0f;
 	GetProxyOnGameThread<FQuantumLocomotionProxy>().bAimTargetValid = false;
+	GetProxyOnGameThread<FQuantumLocomotionProxy>().WristAlpha = 0.0f;
+	GetProxyOnGameThread<FQuantumLocomotionProxy>().bWristTargetValid = false;
 	bClipsValid = ValidateClips();
 	if (bClipsValid)
 	{
@@ -192,6 +256,7 @@ void UQuantumLocomotionAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	check(IsInGameThread());
 	Super::NativeUpdateAnimation(DeltaSeconds);
 	UpdateAim(DeltaSeconds);
+	UpdateWristComputer(DeltaSeconds);
 	if (!bClipsValid)
 	{
 		return;
@@ -307,4 +372,55 @@ void UQuantumLocomotionAnimInstance::UpdateAim(float DeltaSeconds)
 		-FMath::Max(0.1f, Character->AimTransitionSpeed) * FMath::Max(0.0f, DeltaSeconds));
 	Proxy.AimAlpha = FMath::Lerp(Proxy.AimAlpha, Target, Blend);
 	if (FMath::Abs(Proxy.AimAlpha - Target) < 0.0001f) { Proxy.AimAlpha = Target; }
+}
+
+void UQuantumLocomotionAnimInstance::UpdateWristComputer(float DeltaSeconds)
+{
+	check(IsInGameThread());
+	FQuantumLocomotionProxy& Proxy = GetProxyOnGameThread<FQuantumLocomotionProxy>();
+	const AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(TryGetPawnOwner());
+	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
+	Proxy.bWristTargetValid = false;
+	if (!Character || !Mesh)
+	{
+		Proxy.WristAlpha = 0.0f;
+		return;
+	}
+	// No wrist work/error spam for template variants or preview instances.
+	if (!Character->IsWristComputerRaised() && Proxy.WristAlpha <= ZERO_ANIMWEIGHT_THRESH)
+	{
+		Proxy.WristAlpha = 0.0f;
+		return;
+	}
+	Proxy.LeftUpperArmIndex = Mesh->GetBoneIndex(TEXT("upperarm_l"));
+	Proxy.LeftLowerArmIndex = Mesh->GetBoneIndex(TEXT("lowerarm_l"));
+	Proxy.LeftHandIndex = Mesh->GetBoneIndex(TEXT("hand_l"));
+	const bool bValidChain = Proxy.LeftUpperArmIndex != INDEX_NONE && Proxy.LeftLowerArmIndex != INDEX_NONE
+		&& Proxy.LeftHandIndex != INDEX_NONE && Mesh->GetParentBone(TEXT("lowerarm_l")) == TEXT("upperarm_l")
+		&& Mesh->GetParentBone(TEXT("hand_l")) == TEXT("lowerarm_l");
+	if (!bValidChain)
+	{
+		if (!bLoggedWristError)
+		{
+			UE_LOG(LogMyFps, Error,
+				TEXT("%s: Quantum wrist computer requires upperarm_l -> lowerarm_l -> hand_l; keeping locomotion pose."),
+				*GetName());
+			bLoggedWristError = true;
+		}
+		Proxy.WristAlpha = 0.0f;
+		return;
+	}
+	Proxy.bWristTargetValid = Character->GetWristComputerArmTarget(Proxy.WristForearm, Proxy.WristHandLocal);
+	if (!Proxy.bWristTargetValid && !bLoggedWristTargetError)
+	{
+		UE_LOG(LogMyFps, Error,
+			TEXT("%s: Quantum wrist computer has an invalid physical mount or nonfinite view goal; keeping locomotion pose."),
+			*GetName());
+		bLoggedWristTargetError = true;
+	}
+	const float Target = Character->IsWristComputerRaised() && Proxy.bWristTargetValid ? 1.0f : 0.0f;
+	const float Blend = 1.0f - FMath::Exp(
+		-FMath::Max(0.1f, Character->WristComputerTransitionSpeed) * FMath::Max(0.0f, DeltaSeconds));
+	Proxy.WristAlpha = FMath::Lerp(Proxy.WristAlpha, Target, Blend);
+	if (FMath::Abs(Proxy.WristAlpha - Target) < 0.0001f) { Proxy.WristAlpha = Target; }
 }

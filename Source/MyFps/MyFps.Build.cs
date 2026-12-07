@@ -21,7 +21,7 @@ public class MyFps : ModuleRules
 			"Slate"
 		]);
 
-		PrivateDependencyModuleNames.AddRange(["AnimationCore"]);
+		PrivateDependencyModuleNames.AddRange(["AnimationCore", "SlateCore"]);
 
 		PublicIncludePaths.AddRange([
 			"MyFps",

@@ -43,12 +43,15 @@ private:
 	bool ValidateClips();
 	void SelectClip(UAnimSequence* Clip, bool bLooping, float PlayRate);
 	void UpdateAim(float DeltaSeconds);
+	void UpdateWristComputer(float DeltaSeconds);
 
 	bool bClipsValid = false;
 	bool bLoggedClipError = false;
 	bool bLoggedOwnerError = false;
 	bool bLoggedAimError = false;
 	bool bLoggedAimTargetError = false;
+	bool bLoggedWristError = false;
+	bool bLoggedWristTargetError = false;
 	bool bWasFalling = false;
 	bool bRunning = false;
 	float LandingTimeRemaining = 0.0f;

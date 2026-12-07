@@ -8,6 +8,7 @@ class UInputMappingContext;
 class UEnhancedInputComponent;
 class UEnhancedInputLocalPlayerSubsystem;
 class UFpsWeaponStatusWidget;
+class UWidgetComponent;
 
 /** Relative weapon mesh transforms; never changes the player's model/camera. */
 USTRUCT(BlueprintType)
@@ -79,6 +80,33 @@ public:
 	UFUNCTION(BlueprintPure, Category="Health")
 	float GetCurrentHealth() const { return CurrentHP; }
 
+	UFUNCTION(BlueprintPure, Category="Health")
+	float GetMaxHealth() const { return MaxHP; }
+
+	/** Local presentation only. Tab never gates movement or weapon controls. */
+	UFUNCTION(BlueprintPure, Category="Wrist Computer")
+	bool IsWristComputerRaised() const { return bWristComputerRaised; }
+
+	/** Exposes the physical mount for inspection/calibration, not a viewport HUD. */
+	UFUNCTION(BlueprintPure, Category="Wrist Computer")
+	UWidgetComponent* GetWristComputerComponent() const { return WristComputerComponent; }
+
+	/** Mount correction in the reference screen frame (+X dorsal, +Y toward elbow).
+	 * Native mounting derives that frame from lowerarm_l/hand_l, not assumed bone axes.
+	 * Translation/rotation only; the display is fixed at 16 x 9 cm. */
+	UPROPERTY(EditDefaultsOnly, Category="Wrist Computer")
+	FTransform WristComputerMountCorrection = FTransform::Identity;
+
+	/** Desired screen pose in view space. +X is the screen normal (toward the viewer); scale is ignored. */
+	UPROPERTY(EditDefaultsOnly, Category="Wrist Computer")
+	FTransform WristComputerRaisedScreenTransform = FTransform(FRotator(0, 180, 0), FVector(38, -14, -3));
+
+	UPROPERTY(EditDefaultsOnly, Category="Wrist Computer", meta=(ClampMin="0.1", ClampMax="60"))
+	float WristComputerTransitionSpeed = 12.0f;
+
+	/** Plain body-component-space snapshot; all UObject access stays on the game thread. */
+	bool GetWristComputerArmTarget(FTransform& OutForearm, FTransform& OutHandLocal) const;
+
 	UFUNCTION(BlueprintPure, Category="Weapons")
 	bool IsWeaponHolstered() const { return bWeaponHolstered; }
 
@@ -125,6 +153,15 @@ private:
 	void RemoveWeaponContext();
 	void ClearWeaponBindings();
 	void ResetWeaponInput();
+	void ResetLocalInput();
+	void ResetWristComputer();
+	void WristComputerStarted();
+	void WristComputerReleased();
+	void ReconcileWristComputer();
+	bool CanUseWristComputer() const;
+	bool WasWristInputFlushed() const;
+	bool ConfigureWristComputerMount();
+	void SetWristComputerRaised(bool bRaised);
 	void ResetFireInput();
 	void ResetAimInput();
 	void ResetReloadInput();
@@ -172,6 +209,12 @@ private:
 	TObjectPtr<UInputAction> WeaponReloadAction;
 
 	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> WristComputerAction;
+
+	UPROPERTY(VisibleAnywhere, Category="Wrist Computer")
+	TObjectPtr<UWidgetComponent> WristComputerComponent;
+
+	UPROPERTY(Transient)
 	TObjectPtr<UFpsWeaponStatusWidget> WeaponStatusWidget;
 
 	UPROPERTY(Transient)
@@ -198,4 +241,10 @@ private:
 	bool bReloadHeld = false;
 	bool bReloadConsumed = false;
 	bool bRequireReloadRelease = false;
+	FTransform WristComputerBoneMount = FTransform::Identity;
+	bool bWristMountValid = false;
+	bool bLoggedWristMountError = false;
+	bool bWristComputerRaised = false;
+	bool bWristPressHeld = false;
+	bool bRequireWristRelease = false;
 };

@@ -19,6 +19,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/WidgetComponent.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "EnhancedPlayerInput.h"
@@ -2020,6 +2021,79 @@ bool FFpsHoldAimPoseTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsWristComputerPoseTest, "MyFps.WristComputer.TabAndEvaluatedPose",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsWristComputerPoseTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
+	if (!TestNotNull(TEXT("Saved armed Quantum BP"), Character)) { return false; }
+	USkeletalMeshComponent* Body = Character->GetMesh();
+	USkeletalMeshComponent* Follower = Character->GetFirstPersonMesh();
+	UQuantumLocomotionAnimInstance* Anim = Cast<UQuantumLocomotionAnimInstance>(Body->GetAnimInstance());
+	if (!TestNotNull(TEXT("Real Quantum pose evaluator"), Anim)) { return false; }
+	Fixture.RebuildInputMappings();
+	Fixture.Controller->SetControlRotation(FRotator::ZeroRotator);
+	FMinimalViewInfo View;
+	Character->GetFirstPersonCameraComponent()->GetCameraView(0, View);
+	Fixture.QuantumStep(0.1f);
+	auto SampleAtIdleStart = [&Fixture, Anim, Follower](FName Bone)
+	{
+		Anim->SetPosition(0, false);
+		Fixture.TickQuantumPose(0);
+		return Follower->GetSocketTransform(Bone, RTS_Component);
+	};
+	const FTransform LeftBase = SampleAtIdleStart(TEXT("lowerarm_l"));
+	const FTransform RightBase = SampleAtIdleStart(TEXT("hand_r"));
+	TestFalse(TEXT("Wrist display starts lowered"), Character->IsWristComputerRaised());
+	UWidgetComponent* Wrist = Character->GetWristComputerComponent();
+	if (!TestNotNull(TEXT("Wrist computer component exists on the saved pawn"), Wrist)) { return false; }
+	TestTrue(TEXT("Display starts hidden and is attached to the actual left forearm"),
+	         !Wrist->IsVisible() && Wrist->GetAttachParent() == Follower
+	         && Wrist->GetAttachSocketName() == TEXT("lowerarm_l"));
+	Fixture.Key(EKeys::Tab, true);
+	TestTrue(TEXT("A real Tab press raises the display"), Character->IsWristComputerRaised());
+	TestTrue(TEXT("Shown wrist is a non-colliding translucent world display"),
+	         Wrist->IsVisible() && Wrist->GetWidgetSpace() == EWidgetSpace::World
+	         && Wrist->GetBlendMode() == EWidgetBlendMode::Transparent
+	         && Wrist->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+	Fixture.InputStep(0.25f);
+	Fixture.QuantumStep(0.75f);
+	const FTransform LeftRaised = SampleAtIdleStart(TEXT("lowerarm_l"));
+	TestTrue(TEXT("The evaluated left forearm moves upward with the display"),
+	         LeftRaised.GetLocation().Z > LeftBase.GetLocation().Z + 10.0 && !LeftRaised.Equals(LeftBase, 1.0f));
+	TestTrue(TEXT("Holding Tab does not retoggle the display"), Character->IsWristComputerRaised());
+	TestTrue(TEXT("The right-hand animation is unchanged by Tab"),
+	         SampleAtIdleStart(TEXT("hand_r")).Equals(RightBase, 0.03f));
+	Fixture.Key(EKeys::Tab, false);
+	TestTrue(TEXT("Releasing Tab leaves the display raised"), Character->IsWristComputerRaised());
+	Fixture.Key(EKeys::RightMouseButton, true);
+	Fixture.QuantumStep(0.75f);
+	TestTrue(TEXT("Aiming and the raised wrist both survive evaluation"),
+	         Character->IsAiming() && Character->IsWristComputerRaised()
+	         && SampleAtIdleStart(TEXT("hand_r")).GetLocation().Z > RightBase.GetLocation().Z + 25.0
+	         && SampleAtIdleStart(TEXT("lowerarm_l")).GetLocation().Z > LeftBase.GetLocation().Z + 10.0);
+	Fixture.Key(EKeys::Two, true);
+	Fixture.Key(EKeys::Two, false);
+	TestTrue(TEXT("Selecting another weapon does not dismiss the display"),
+	         Character->IsWristComputerRaised() && Character->GetCurrentWeaponSlot() == 1);
+	Fixture.Key(EKeys::RightMouseButton, false);
+	Fixture.Key(EKeys::Tab, true);
+	Fixture.Key(EKeys::Tab, false);
+	Fixture.QuantumStep(1.0f);
+	TestFalse(TEXT("The next Tab press lowers the display"), Character->IsWristComputerRaised());
+	TestTrue(TEXT("Lowering restores the ordinary forearm pose at the same animation phase"),
+	         SampleAtIdleStart(TEXT("lowerarm_l")).Equals(LeftBase, 0.03f));
+	Fixture.Key(EKeys::Tab, true);
+	Fixture.Key(EKeys::Tab, false);
+	Character->DisableInput(Fixture.Controller);
+	TestFalse(TEXT("Disabling pawn input dismisses the wrist display"), Character->IsWristComputerRaised() || Wrist->IsVisible());
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsHoldAimLifecycleTest, "MyFps.Weapons.HoldAimInputLifecycle",
                                  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -2133,7 +2207,7 @@ bool FFpsWeaponInputLifecycleTest::RunTest(const FString& Parameters)
 		UEnhancedInputLocalPlayerSubsystem>();
 	UEnhancedPlayerInput* PlayerInput = Cast<UEnhancedPlayerInput>(Fixture.Controller->PlayerInput);
 	if (!TestNotNull(TEXT("Runtime weapon context"), Context) || !PlayerInput || !Subsystem) { return false; }
-	TestEqual(TEXT("Fire, aim, holster, reload/ammo and three selections"), Context->GetMappings().Num(), 7);
+	TestEqual(TEXT("Fire, aim, holster, reload/ammo, wrist computer and three selections"), Context->GetMappings().Num(), 8);
 	Character->SelectWeaponSlot(1);
 	AShooterWeapon* Rifle = Character->GetEquippedWeapon();
 	if (!TestNotNull(TEXT("Rifle available"), Rifle)) { return false; }
@@ -2374,7 +2448,7 @@ bool FFpsHolsterLifecycleTest::RunTest(const FString& Parameters)
 	FShotRecorder Recorder(Fixture.World);
 	UInputMappingContext* Context = GetWeaponContext(Character);
 	if (!TestNotNull(TEXT("Runtime weapon context"), Context)) { return false; }
-	TestEqual(TEXT("Seven weapon mappings including H and R"), Context->GetMappings().Num(), 7);
+	TestEqual(TEXT("Eight armed input mappings including H, R and Tab"), Context->GetMappings().Num(), 8);
 	const FKey Keys[] = {EKeys::One, EKeys::Two, EKeys::Three};
 	Fixture.Controller->SetControlRotation(FRotator(45, 0, 0));
 	FMinimalViewInfo View;
