@@ -28,7 +28,83 @@ enum class EFpsMovementStance : uint8
 };
 
 /**
- *  A basic first person character
+ * Player-only source of truth: Config/DefaultGame.ini [/Script/MyFps.MyFpsPlayerTuning].
+ * Copied to live armed players after Blueprint construction, before movement/health initialization.
+ * Restart the editor/game after editing the file; existing pawns are not hot-reloaded.
+ */
+UCLASS(Config=Game, DefaultConfig)
+class MYFPS_API UMyFpsPlayerTuning : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(Config, EditAnywhere, Category="Movement")
+	bool bEnableAdvancedMovement = true;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Speeds", meta=(ClampMin="1", Units="cm/s"))
+	float RunMovementSpeed = 600.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Speeds", meta=(ClampMin="1", Units="cm/s"))
+	float TacticalSprintMovementSpeed = 900.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Speeds", meta=(ClampMin="1", Units="cm/s"))
+	float WalkMovementSpeed = 220.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Speeds", meta=(ClampMin="1", Units="cm/s"))
+	float CrouchMovementSpeed = 180.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Speeds", meta=(ClampMin="1", Units="cm/s"))
+	float ProneMovementSpeed = 100.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Stance", meta=(ClampMin="1", Units="cm"))
+	float CrouchCapsuleHalfHeight = 60.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Stance", meta=(ClampMin="1", Units="cm"))
+	float ProneCapsuleHalfHeight = 34.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Stance", meta=(ClampMin="0", Units="cm"))
+	float CrouchViewDrop = 72.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Stance", meta=(ClampMin="0", Units="cm"))
+	float ProneViewDrop = 124.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Stance", meta=(ClampMin="0"))
+	float StanceViewInterpSpeed = 14.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Jump", meta=(ClampMin="1", Units="cm/s"))
+	float NormalJumpVelocity = 420.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Jump", meta=(ClampMin="1", Units="cm/s"))
+	float SecondJumpVelocity = 620.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Slide", meta=(ClampMin="1", Units="cm/s"))
+	float SlideMinimumStartSpeed = 550.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Slide", meta=(ClampMin="1", Units="cm/s"))
+	float SlideExitSpeed = 180.0f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Slide", meta=(ClampMin="0.01", Units="s"))
+	float SlideDuration = 1.65f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Slide", meta=(ClampMin="0"))
+	float SlideGroundFriction = 0.5f / 1.5f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Slide", meta=(ClampMin="1"))
+	float SlideBrakingDeceleration = 350.0f / 1.5f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Movement|Slide", meta=(ClampMin="0.01"))
+	float SlideStartSpeedMultiplier = 1.5f;
+
+	UPROPERTY(Config, EditAnywhere, Category="Health", meta=(ClampMin="1"))
+	float MaxHP = 500.0f;
+
+	/** INI imports bypass editor clamps. Report bad values and use a safe minimum. */
+	static float ValidateFloat(const TCHAR* Name, float Value, float Minimum);
+};
+
+/**
+ * A basic first person character. Movement properties remain available to Blueprint/editor
+ * variants; armed-player instances take their initial values from UMyFpsPlayerTuning instead.
  */
 UCLASS(abstract)
 class AMyFpsCharacter : public ACharacter
@@ -120,6 +196,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Slide", meta=(ClampMin="1"))
 	float SlideBrakingDeceleration = 350.0f / 1.5f;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Slide", meta=(ClampMin="0.01"))
+	float SlideStartSpeedMultiplier = 1.5f;
+
 	UFUNCTION(BlueprintCallable, Category="Movement")
 	void SetTacticalSprint(bool bHeld);
 
@@ -154,6 +233,7 @@ public:
 	virtual void OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode = 0) override;
 
 protected:
+	virtual void PreInitializeComponents() override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 

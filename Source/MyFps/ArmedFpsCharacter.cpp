@@ -52,6 +52,9 @@ AArmedFpsCharacter::AArmedFpsCharacter()
 
 void AArmedFpsCharacter::BeginPlay()
 {
+	// Override saved BP health before AShooterCharacter initializes CurrentHP/HUD.
+	MaxHP = UMyFpsPlayerTuning::ValidateFloat(TEXT("MaxHP"), GetDefault<UMyFpsPlayerTuning>()->MaxHP, 1.0f);
+
 	// Older saved player Blueprints may retain the template socket, which does
 	// not exist on Quantum. Migrate that name without changing authored offsets.
 	if (FirstPersonWeaponSocket == TEXT("HandGrip_R"))

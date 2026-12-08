@@ -39,7 +39,9 @@
 #include "InputAction.h"
 #include "InputKeyEventArgs.h"
 #include "InputMappingContext.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/CoreDelegates.h"
+#include "Misc/Paths.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
 #include "Perception/AISense_Damage.h"
@@ -274,6 +276,51 @@ namespace FpsMovementTests
 		return Property ? Cast<UInputMappingContext>(Property->GetObjectPropertyValue_InContainer(Character)) : nullptr;
 	}
 
+	// Exercise UE's real config importer using an isolated file, not GConfig or
+	// disk writes. Restore every config field even on an early test return.
+	struct FScopedPlayerTuning
+	{
+		UMyFpsPlayerTuning* Tuning = GetMutableDefault<UMyFpsPlayerTuning>();
+		TStrongObjectPtr<UMyFpsPlayerTuning> Saved;
+
+		explicit FScopedPlayerTuning(FConfigFile& File)
+			: Saved(DuplicateObject<UMyFpsPlayerTuning>(Tuning, GetTransientPackage()))
+		{
+			UObject::FLoadConfigParams Params;
+			Params.ConfigClass = UMyFpsPlayerTuning::StaticClass();
+			Params.OverrideFile = &File;
+			Tuning->LoadConfig(Params);
+		}
+
+		~FScopedPlayerTuning()
+		{
+			for (TFieldIterator<FProperty> It(UMyFpsPlayerTuning::StaticClass()); It; ++It)
+			{
+				if (It->HasAnyPropertyFlags(CPF_Config))
+				{
+					It->CopyCompleteValue_InContainer(Tuning, Saved.Get());
+				}
+			}
+		}
+	};
+
+	void CheckPlayerTuning(FAutomationTestBase& Test, const AMyFpsCharacter* Character)
+	{
+		const UMyFpsPlayerTuning* Tuning = GetDefault<UMyFpsPlayerTuning>();
+		for (TFieldIterator<FProperty> It(UMyFpsPlayerTuning::StaticClass()); It; ++It)
+		{
+			if (!It->HasAnyPropertyFlags(CPF_Config)) { continue; }
+			const FProperty* PlayerProperty = FindFProperty<FProperty>(Character->GetClass(), It->GetFName());
+			if (Test.TestNotNull(*FString::Printf(TEXT("Player exposes %s"), *It->GetName()), PlayerProperty))
+			{
+				Test.TestTrue(*FString::Printf(TEXT("Config %s reaches saved BP instance"), *It->GetName()),
+					It->SameType(PlayerProperty) && It->Identical(
+						It->ContainerPtrToValuePtr<void>(Tuning),
+						PlayerProperty->ContainerPtrToValuePtr<void>(Character)));
+			}
+		}
+	}
+
 	// Explicit synthetic cancellation coverage only. Normal keyboard assertions
 	// below use InputKey -> PlayerTick -> Enhanced Input -> native CMC instead.
 	bool SendCanceledEvent(AMyFpsCharacter* Character, const UInputMappingContext* Context, FKey Key)
@@ -365,6 +412,147 @@ namespace FpsMovementTests
 			AArmedFpsCharacter::StaticClass(), TEXT("WeaponInputContext"));
 		return Property ? Cast<UInputMappingContext>(Property->GetObjectPropertyValue_InContainer(Character)) : nullptr;
 	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsPlayerTuningDefaultsTest, "MyFps.Movement.PlayerTuning.Defaults",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsPlayerTuningDefaultsTest::RunTest(const FString& Parameters)
+{
+	FpsMovementTests::FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	FpsMovementTests::CheckPlayerTuning(*this, Fixture.Character);
+
+	FConfigFile File;
+	const FString Filename = FPaths::ProjectConfigDir() / TEXT("DefaultGame.ini");
+	TestTrue(TEXT("Developer tuning file exists"), FPaths::FileExists(Filename));
+	File.Read(Filename);
+	const FString Section = UMyFpsPlayerTuning::StaticClass()->GetPathName();
+	int32 NumSettings = 0;
+	for (TFieldIterator<FProperty> It(UMyFpsPlayerTuning::StaticClass()); It; ++It)
+	{
+		if (!It->HasAnyPropertyFlags(CPF_Config)) { continue; }
+		FString Value;
+		TestTrue(*FString::Printf(TEXT("DefaultGame.ini documents %s"), *It->GetName()),
+			File.GetString(*Section, *It->GetName(), Value));
+		++NumSettings;
+	}
+	TestEqual(TEXT("All movement, slide multiplier and health settings are config-backed"), NumSettings, 20);
+	const FFloatProperty* HP = FindFProperty<FFloatProperty>(AShooterCharacter::StaticClass(), TEXT("MaxHP"));
+	if (TestNotNull(TEXT("Health property"), HP))
+	{
+		TestEqual(TEXT("Config preserves saved BP max health"), GetDefault<UMyFpsPlayerTuning>()->MaxHP,
+			HP->GetPropertyValue_InContainer(Fixture.Character->GetClass()->GetDefaultObject()));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsPlayerTuningOverridesTest, "MyFps.Movement.PlayerTuning.OverridesReachBlueprint",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsPlayerTuningOverridesTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FConfigFile File;
+	const FString Section = UMyFpsPlayerTuning::StaticClass()->GetPathName();
+	const struct { const TCHAR* Name; float Value; } Overrides[] =
+	{
+		{TEXT("RunMovementSpeed"), 710}, {TEXT("TacticalSprintMovementSpeed"), 1050},
+		{TEXT("WalkMovementSpeed"), 260}, {TEXT("CrouchMovementSpeed"), 150},
+		{TEXT("ProneMovementSpeed"), 85}, {TEXT("CrouchCapsuleHalfHeight"), 64},
+		{TEXT("ProneCapsuleHalfHeight"), 40}, {TEXT("CrouchViewDrop"), 60},
+		{TEXT("ProneViewDrop"), 110}, {TEXT("StanceViewInterpSpeed"), 7},
+		{TEXT("NormalJumpVelocity"), 500}, {TEXT("SecondJumpVelocity"), 750},
+		{TEXT("SlideMinimumStartSpeed"), 640}, {TEXT("SlideExitSpeed"), 200},
+		{TEXT("SlideDuration"), 0.25f}, {TEXT("SlideGroundFriction"), 0.2f},
+		{TEXT("SlideBrakingDeceleration"), 180}, {TEXT("SlideStartSpeedMultiplier"), 1.9f},
+		{TEXT("MaxHP"), 725}
+	};
+	for (const auto& Override : Overrides) { File.SetFloat(*Section, Override.Name, Override.Value); }
+	File.SetBool(*Section, TEXT("bEnableAdvancedMovement"), true);
+	FScopedPlayerTuning ScopedTuning(File);
+	// Prove the importer used the isolated file, not the native default.
+	TestEqual(TEXT("UE config importer loads non-default run speed"), ScopedTuning.Tuning->RunMovementSpeed, 710.0f);
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AMyFpsCharacter* Character = Fixture.Character;
+	CheckPlayerTuning(*this, Character);
+	UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+	Fixture.Step(1.0f, true);
+	TestTrue(TEXT("Configured run speed drives CMC"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 710.0f, 2.0f));
+	Character->SetTacticalSprint(true);
+	Fixture.Step(1.0f, true);
+	TestTrue(TEXT("Configured sprint drives CMC"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 1050.0f, 2.0f));
+	Character->SetWalking(true);
+	Fixture.Step(1.0f, true);
+	TestTrue(TEXT("Configured walk drives CMC"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 260.0f, 2.0f));
+	Character->ResetAdvancedMovementInput();
+
+	FMinimalViewInfo StandingView, CrouchView, ProneView;
+	Fixture.CalcCamera(1.0f, StandingView);
+	Character->SetCrouchHeld(true);
+	Fixture.Step(1.0f, true);
+	TestEqual(TEXT("Configured crouch capsule reaches physics"), Character->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight(), 64.0f);
+	TestTrue(TEXT("Configured crouch drives CMC"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 150.0f, 2.0f));
+	Fixture.CalcCamera(1.0f, CrouchView);
+	TestTrue(TEXT("Configured crouch view drop reaches camera"), FMath::IsNearlyEqual(StandingView.Location.Z - CrouchView.Location.Z, 60.0f, 1.0f));
+	Character->SetCrouchHeld(false);
+	Character->ToggleProne();
+	Fixture.Step(1.0f, true);
+	TestEqual(TEXT("Configured prone capsule reaches physics"), Character->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight(), 40.0f);
+	TestTrue(TEXT("Configured prone drives CMC"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 85.0f, 2.0f));
+	Fixture.CalcCamera(1.0f, ProneView);
+	TestTrue(TEXT("Configured prone view drop reaches camera"), FMath::IsNearlyEqual(StandingView.Location.Z - ProneView.Location.Z, 110.0f, 1.0f));
+	Character->ResetAdvancedMovementInput();
+
+	Fixture.Jump(true);
+	Fixture.Step(1.0f / 120);
+	TestTrue(TEXT("Configured first jump impulse reaches CMC"), FMath::IsNearlyEqual(Movement->Velocity.Z, 500.0f, 20.0f));
+	Fixture.Jump(false);
+	Fixture.Jump(true);
+	Fixture.Step(1.0f / 120);
+	TestTrue(TEXT("Configured second jump impulse reaches CMC"), FMath::IsNearlyEqual(Movement->Velocity.Z, 750.0f, 20.0f));
+	Fixture.Jump(false);
+	for (int32 Frame = 0; Frame < 360 && Movement->IsFalling(); ++Frame) { Fixture.Step(1.0f / 120); }
+	Movement->Velocity = FVector(639, 0, 0);
+	TestFalse(TEXT("Configured slide entry threshold rejects old eligible speed"), Character->TryStartSlide());
+	Movement->Velocity = FVector(640, 0, 0);
+	TestTrue(TEXT("Configured slide threshold accepts exact entry"), Character->TryStartSlide());
+	TestTrue(TEXT("Configured multiplier replaces fixed 1.5x boost"), FMath::IsNearlyEqual(Movement->Velocity.Size2D(), 1216.0f, 0.01f));
+	TestEqual(TEXT("Configured slide friction reaches CMC"), Movement->GroundFriction, 0.2f);
+	TestEqual(TEXT("Configured slide braking reaches CMC"), Movement->BrakingDecelerationWalking, 180.0f);
+	Fixture.Step(0.3f);
+	TestTrue(TEXT("Configured slide duration ends slide"), Character->GetMovementStance() != EFpsMovementStance::Sliding);
+	Movement->Velocity = FVector(640, 0, 0);
+	TestTrue(TEXT("Next configured slide starts"), Character->TryStartSlide());
+	Movement->Velocity = FVector(199, 0, 0);
+	Fixture.Step(1.0f / 120);
+	TestTrue(TEXT("Configured exit speed ends slide"), Character->GetMovementStance() != EFpsMovementStance::Sliding);
+
+	AShooterCharacter* Shooter = CastChecked<AShooterCharacter>(Character);
+	Shooter->TakeDamage(724.0f, FDamageEvent(), nullptr, nullptr);
+	TestFalse(TEXT("Configured MaxHP initializes actual CurrentHP"), Shooter->IsDead());
+	Shooter->TakeDamage(1.0f, FDamageEvent(), nullptr, nullptr);
+	TestTrue(TEXT("Configured health depletes at configured limit"), Shooter->IsDead());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsPlayerTuningDisabledTest, "MyFps.Movement.PlayerTuning.DisableAdvancedMovement",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsPlayerTuningDisabledTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FConfigFile File;
+	File.SetBool(*UMyFpsPlayerTuning::StaticClass()->GetPathName(), TEXT("bEnableAdvancedMovement"), false);
+	FScopedPlayerTuning ScopedTuning(File);
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	TestFalse(TEXT("Config overrides saved BP opt-in"), Fixture.Character->bEnableAdvancedMovement);
+	TestNull(TEXT("Disabled config does not install advanced input actions"), GetRuntimeContext(Fixture.Character));
+	Fixture.Character->GetCharacterMovement()->Velocity = FVector(900, 0, 0);
+	TestFalse(TEXT("Disabled config blocks advanced slide behavior"), Fixture.Character->TryStartSlide());
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsStanceTest, "MyFps.Movement.StancesAndBlockedExpansion",

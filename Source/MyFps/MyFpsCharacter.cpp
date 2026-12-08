@@ -22,6 +22,17 @@
 #include "PostOfficePerception.h"
 #include "Perception/AISense_Hearing.h"
 
+float UMyFpsPlayerTuning::ValidateFloat(const TCHAR* Name, float Value, float Minimum)
+{
+	if (!FMath::IsFinite(Value) || Value < Minimum)
+	{
+		UE_LOG(LogMyFps, Warning, TEXT("Player tuning %s=%g is invalid; using minimum %g. Check DefaultGame.ini."),
+		       Name, Value, Minimum);
+		return Minimum;
+	}
+	return Value;
+}
+
 AMyFpsCharacter::AMyFpsCharacter()
 {
 	// Set size for collision capsule
@@ -55,6 +66,37 @@ AMyFpsCharacter::AMyFpsCharacter()
 	// Configure character movement
 	GetCharacterMovement()->BrakingDecelerationFalling = 1500.0f;
 	GetCharacterMovement()->AirControl = 0.5f;
+}
+
+void AMyFpsCharacter::PreInitializeComponents()
+{
+	// Construction scripts and serialized BP defaults have already run. Apply before
+	// APawn can auto-possess/setup input, and before BeginPlay initializes native CMC.
+	// Never apply player tuning to the template or Horror variants.
+	if (IsA<AArmedFpsCharacter>())
+	{
+		const UMyFpsPlayerTuning* Tuning = GetDefault<UMyFpsPlayerTuning>();
+		bEnableAdvancedMovement = Tuning->bEnableAdvancedMovement;
+		RunMovementSpeed = UMyFpsPlayerTuning::ValidateFloat(TEXT("RunMovementSpeed"), Tuning->RunMovementSpeed, 1.0f);
+		TacticalSprintMovementSpeed = UMyFpsPlayerTuning::ValidateFloat(TEXT("TacticalSprintMovementSpeed"), Tuning->TacticalSprintMovementSpeed, 1.0f);
+		WalkMovementSpeed = UMyFpsPlayerTuning::ValidateFloat(TEXT("WalkMovementSpeed"), Tuning->WalkMovementSpeed, 1.0f);
+		CrouchMovementSpeed = UMyFpsPlayerTuning::ValidateFloat(TEXT("CrouchMovementSpeed"), Tuning->CrouchMovementSpeed, 1.0f);
+		ProneMovementSpeed = UMyFpsPlayerTuning::ValidateFloat(TEXT("ProneMovementSpeed"), Tuning->ProneMovementSpeed, 1.0f);
+		CrouchCapsuleHalfHeight = UMyFpsPlayerTuning::ValidateFloat(TEXT("CrouchCapsuleHalfHeight"), Tuning->CrouchCapsuleHalfHeight, 1.0f);
+		ProneCapsuleHalfHeight = UMyFpsPlayerTuning::ValidateFloat(TEXT("ProneCapsuleHalfHeight"), Tuning->ProneCapsuleHalfHeight, 1.0f);
+		CrouchViewDrop = UMyFpsPlayerTuning::ValidateFloat(TEXT("CrouchViewDrop"), Tuning->CrouchViewDrop, 0.0f);
+		ProneViewDrop = UMyFpsPlayerTuning::ValidateFloat(TEXT("ProneViewDrop"), Tuning->ProneViewDrop, 0.0f);
+		StanceViewInterpSpeed = UMyFpsPlayerTuning::ValidateFloat(TEXT("StanceViewInterpSpeed"), Tuning->StanceViewInterpSpeed, 0.0f);
+		NormalJumpVelocity = UMyFpsPlayerTuning::ValidateFloat(TEXT("NormalJumpVelocity"), Tuning->NormalJumpVelocity, 1.0f);
+		SecondJumpVelocity = UMyFpsPlayerTuning::ValidateFloat(TEXT("SecondJumpVelocity"), Tuning->SecondJumpVelocity, 1.0f);
+		SlideMinimumStartSpeed = UMyFpsPlayerTuning::ValidateFloat(TEXT("SlideMinimumStartSpeed"), Tuning->SlideMinimumStartSpeed, 1.0f);
+		SlideExitSpeed = UMyFpsPlayerTuning::ValidateFloat(TEXT("SlideExitSpeed"), Tuning->SlideExitSpeed, 1.0f);
+		SlideDuration = UMyFpsPlayerTuning::ValidateFloat(TEXT("SlideDuration"), Tuning->SlideDuration, 0.01f);
+		SlideGroundFriction = UMyFpsPlayerTuning::ValidateFloat(TEXT("SlideGroundFriction"), Tuning->SlideGroundFriction, 0.0f);
+		SlideBrakingDeceleration = UMyFpsPlayerTuning::ValidateFloat(TEXT("SlideBrakingDeceleration"), Tuning->SlideBrakingDeceleration, 1.0f);
+		SlideStartSpeedMultiplier = UMyFpsPlayerTuning::ValidateFloat(TEXT("SlideStartSpeedMultiplier"), Tuning->SlideStartSpeedMultiplier, 0.01f);
+	}
+	Super::PreInitializeComponents();
 }
 
 void AMyFpsCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -405,7 +447,6 @@ bool AMyFpsCharacter::TryStartSlide()
 	}
 	// Boost only a confirmed slide, preserving velocity direction. Refresh both
 	// walking caps so the first CMC tick retains the boosted entry speed.
-	constexpr float SlideStartSpeedMultiplier = 1.5f;
 	Movement->Velocity *= SlideStartSpeedMultiplier;
 	SlideEntrySpeed = Movement->Velocity.Size2D();
 	UpdateMovementSpeed();
