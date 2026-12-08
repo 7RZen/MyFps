@@ -8,6 +8,8 @@
 
 class UInputMappingContext;
 class UUserWidget;
+class AHUD;
+class UCanvas;
 
 /**
  *  Simple first person Player Controller
@@ -46,6 +48,12 @@ protected:
 
 	/** Gameplay initialization */
 	virtual void BeginPlay() override;
+
+	virtual void EndPlay(EEndPlayReason::Type EndPlayReason) override;
+
+	/** Draw through the current owning HUD; never replace map-specific HUDs or capture input. */
+	void DrawWeaponAimSight(AHUD* HUD, UCanvas* DebugCanvas);
+	FDelegateHandle AimSightPostRenderHandle;
 
 	/** Input mapping context setup */
 	virtual void SetupInputComponent() override;

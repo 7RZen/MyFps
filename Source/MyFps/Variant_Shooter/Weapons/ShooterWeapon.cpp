@@ -16,6 +16,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/ProjectileMovementComponent.h"
 #include "MyFps.h"
 #include "MyFpsCharacter.h"
 #include "ArmedFpsCharacter.h"
@@ -434,7 +435,139 @@ void AShooterWeapon::SetWeaponVisible(bool bVisible)
 	ThirdPersonMesh->SetVisibility(bVisible);
 }
 
-bool AShooterWeapon::CalculateProjectileSpawnTransform(const FVector& TargetLocation, FTransform& OutTransform) const
+bool AShooterWeapon::PredictProjectileImpact(FHitResult& OutHit) const
+{
+	OutHit = FHitResult();
+	AArmedFpsCharacter* Holder = Cast<AArmedFpsCharacter>(HolderActor.Get());
+	UWorld* World = GetWorld();
+	if (!World || IsActorBeingDestroyed() || !IsValid(Holder) || Holder->IsActorBeingDestroyed()
+		|| GetOwner() != Holder || PawnOwner.Get() != Holder || !Cast<APlayerController>(Holder->GetController())
+		|| Holder->GetEquippedWeapon() != this || !bIsActive || Holder->IsWeaponHolstered() || Holder->IsDead())
+	{
+		return false;
+	}
+
+	const auto ConfigurationError = [this](const TCHAR* Reason)
+	{
+		if (!bLoggedAimPredictionError)
+		{
+			UE_LOG(LogMyFps, Error, TEXT("%s: aim prediction unavailable: %s"), *GetName(), Reason);
+			bLoggedAimPredictionError = true;
+		}
+		return false;
+	};
+	const AShooterProjectile* Defaults = ProjectileClass ? ProjectileClass->GetDefaultObject<AShooterProjectile>() : nullptr;
+	const USphereComponent* Collision = Defaults ? Cast<USphereComponent>(Defaults->GetRootComponent()) : nullptr;
+	const UProjectileMovementComponent* Movement = Defaults ? Defaults->FindComponentByClass<UProjectileMovementComponent>() : nullptr;
+	if (!Collision || !Movement || !IsValid(Holder->GetFirstPersonCameraComponent()))
+	{
+		return ConfigurationError(TEXT("requires a projectile with a root sphere, projectile movement, and a player camera."));
+	}
+	// These are not used by the armed loadout. Do not present a ballistic solution for a different simulation.
+	if (Collision->IsSimulatingPhysics() || Movement->bIsHomingProjectile || Movement->bConstrainToPlane)
+	{
+		return ConfigurationError(TEXT("physics, homing, and plane-constrained projectiles are not supported."));
+	}
+	if (!Collision->IsQueryCollisionEnabled() || !Movement->bSimulationEnabled || !Movement->bSweepCollision)
+	{
+		return false; // This configuration cannot produce a swept movement blocking hit.
+	}
+
+	FTransform SpawnTransform;
+	// Use precisely the same camera target, muzzle offset and cover fallback as firing.
+	if (!CalculateProjectileSpawnTransform(Holder->GetWeaponTargetLocation(), SpawnTransform, EProjectileSpawnMode::Predict))
+	{
+		return false;
+	}
+
+	// Match UProjectileMovementComponent::InitializeComponent, without modifying its CDO.
+	FVector Velocity = Movement->Velocity;
+	if (Velocity.SizeSquared() > 0.0)
+	{
+		if (Movement->InitialSpeed > 0.0f)
+		{
+			Velocity = Velocity.GetSafeNormal() * Movement->InitialSpeed;
+		}
+		if (Movement->bInitialVelocityInLocalSpace)
+		{
+			Velocity = SpawnTransform.TransformVectorNoScale(Velocity);
+		}
+	}
+	const FVector Gravity(0.0, 0.0, World->GetGravityZ() * Movement->ProjectileGravityScale);
+	const float Radius = Collision->GetUnscaledSphereRadius(); // Fire uses unit OverrideRootScale.
+	if (Velocity.ContainsNaN() || Gravity.ContainsNaN() || !FMath::IsFinite(Radius) || Radius <= 0.0f
+		|| !FMath::IsFinite(Movement->MaxSpeed) || !FMath::IsFinite(Defaults->InitialLifeSpan)
+		|| !FMath::IsFinite(Movement->MaxSimulationTimeStep))
+	{
+		return ConfigurationError(TEXT("non-finite launch settings or invalid collision sphere."));
+	}
+
+	constexpr float MaxPredictionTime = 10.0f;
+	const float Duration = Defaults->InitialLifeSpan > 0.0f
+		? FMath::Min(Defaults->InitialLifeSpan, MaxPredictionTime) : MaxPredictionTime;
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(WeaponAimPrediction), false);
+	FCollisionResponseParams ResponseParams;
+	Collision->InitSweepCollisionParams(QueryParams, ResponseParams);
+	QueryParams.AddIgnoredActor(Holder); // Same owner/instigator ignored by the live projectile in BeginPlay.
+	QueryParams.bIgnoreTouches = true;
+	const FCollisionShape Shape = FCollisionShape::MakeSphere(Radius);
+	const ECollisionChannel Channel = Collision->GetCollisionObjectType();
+	FHitResult Hit;
+	const auto Sweep = [&](const FVector& Start, const FVector& End)
+	{
+		return World->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, Channel, Shape, QueryParams, ResponseParams);
+	};
+	const auto SaveContact = [&]()
+	{
+		if (!Hit.IsValidBlockingHit() || Hit.ImpactPoint.ContainsNaN())
+		{
+			return false; // Never draw a surface marker for an initial overlap.
+		}
+		OutHit = Hit; // Surface ImpactPoint, not the sphere centre or explosion radius.
+		return true;
+	};
+
+	FVector Position = SpawnTransform.GetLocation();
+	const bool bSpeedAlreadyLimited = Movement->MaxSpeed <= 0.0f
+		|| Velocity.SizeSquared() <= FMath::Square(static_cast<double>(Movement->MaxSpeed));
+	if (Gravity.IsZero() && bSpeedAlreadyLimited)
+	{
+		// Flat pistol/rifle paths need only one sweep, regardless of speed or distance.
+		return Sweep(Position, Position + Velocity * Duration) && SaveContact();
+	}
+
+	// Velocity Verlet, like ProjectileMovement's ComputeMoveDelta/ComputeVelocity.
+	// At 30 Hz the chord error under normal gravity is < 0.14 cm. Respect smaller authored steps.
+	// Bound work even for malformed/tiny time steps; do not extend the lifespan to fill the budget.
+	const float Step = FMath::Min(1.0f / 30.0f, Movement->MaxSimulationTimeStep);
+	if (Step <= UE_SMALL_NUMBER)
+	{
+		return ConfigurationError(TEXT("MaxSimulationTimeStep must be positive."));
+	}
+	constexpr int32 MaxSegments = 512;
+	float Elapsed = 0.0f;
+	for (int32 Segment = 0; Segment < MaxSegments && Elapsed < Duration; ++Segment)
+	{
+		const float DeltaTime = FMath::Min(Step, Duration - Elapsed);
+		FVector NextVelocity = Velocity + Gravity * DeltaTime;
+		if (Movement->MaxSpeed > 0.0f)
+		{
+			NextVelocity = NextVelocity.GetClampedToMaxSize(Movement->MaxSpeed);
+		}
+		const FVector NextPosition = Position + (Velocity + NextVelocity) * (0.5f * DeltaTime);
+		if (Sweep(Position, NextPosition))
+		{
+			return SaveContact(); // Grenades process their first hit, regardless of bShouldBounce.
+		}
+		Position = NextPosition;
+		Velocity = NextVelocity;
+		Elapsed += DeltaTime;
+	}
+	return false;
+}
+
+bool AShooterWeapon::CalculateProjectileSpawnTransform(const FVector& TargetLocation, FTransform& OutTransform,
+	EProjectileSpawnMode Mode) const
 {
 	// find the muzzle location
 	const FVector MuzzleLoc = FirstPersonMesh->GetSocketLocation(MuzzleSocketName);
@@ -485,7 +618,10 @@ bool AShooterWeapon::CalculateProjectileSpawnTransform(const FVector& TargetLoca
 		{
 			if (Obstruction.bStartPenetrating)
 			{
-				UE_LOG(LogMyFps, Warning, TEXT("%s: no room at the player's view to spawn a projectile."), *GetName());
+				if (Mode == EProjectileSpawnMode::Fire)
+				{
+					UE_LOG(LogMyFps, Warning, TEXT("%s: no room at the player's view to spawn a projectile."), *GetName());
+				}
 				return false;
 			}
 			// The sweep verified sphere clearance at the view origin. Use that
@@ -498,7 +634,7 @@ bool AShooterWeapon::CalculateProjectileSpawnTransform(const FVector& TargetLoca
 
 	// Preserve library variance for normal muzzle spawning, but aim directly at
 	// the camera target when obstructed: random offsets can dwarf nearby targets.
-	FVector AimDirection = bClampedToView
+	FVector AimDirection = bClampedToView || Mode == EProjectileSpawnMode::Predict
 		                       ? TargetLocation - SpawnLoc
 		                       : TargetLocation + (UKismetMathLibrary::RandomUnitVector() * AimVariance) - SpawnLoc;
 	if (bClampedToView && (AimDirection.IsNearlyZero() || FVector::DotProduct(AimDirection, ViewForward) <= 0.0f))

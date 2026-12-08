@@ -2684,6 +2684,97 @@ bool FFpsHolsterLifecycleTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsImpactSightTest, "MyFps.Weapons.PredictedImpactSight",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FFpsImpactSightTest::RunTest(const FString& Parameters)
+{
+	using namespace FpsMovementTests;
+	FMovementWorld Fixture;
+	if (!Fixture.ValidatePhysicsFixture(*this)) { return false; }
+	AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(Fixture.Character);
+	if (!TestNotNull(TEXT("Armed player Blueprint"), Character)) { return false; }
+	FShotRecorder Shots(Fixture.World);
+	FImpactRecorder Impacts(Fixture.World);
+	Fixture.RebuildInputMappings();
+
+	UBoxComponent* Wall = Fixture.AddBox(FVector(1600, 0, 240), FVector(5, 450, 240));
+	for (int32 Slot = 0; Slot < 3; ++Slot)
+	{
+		const bool bGrenade = Slot == 2;
+		if (bGrenade) { Wall->SetCollisionEnabled(ECollisionEnabled::NoCollision); }
+		if (!Character->SelectWeaponSlot(Slot)) { return false; }
+		AShooterWeapon* Weapon = Character->GetEquippedWeapon();
+		if (!TestNotNull(TEXT("Selected library weapon"), Weapon)) { return false; }
+		Fixture.Controller->SetControlRotation(FRotator::ZeroRotator);
+		Character->SetAiming(Slot == 1);
+		Fixture.QuantumStep(0.3f);
+		FMinimalViewInfo View;
+		Fixture.CalcCamera(0.0f, View);
+
+		const int32 Before = Shots.Shots.Num();
+		FHitResult Prediction;
+		if (!TestTrue(FString::Printf(TEXT("Slot %d predicts a real blocking impact"), Slot),
+		              Weapon->PredictProjectileImpact(Prediction) && Prediction.bBlockingHit)) { return false; }
+		if (bGrenade)
+		{
+			TestTrue(TEXT("Grenade predicts a floor strike below a level camera aim"),
+			         FMath::IsNearlyZero(Prediction.ImpactPoint.Z, 2.0)
+			         && Prediction.ImpactPoint.X > 250
+			         && Character->GetWeaponTargetLocation().Z > 100);
+		}
+		else
+		{
+			TestTrue(TEXT("Bullet predicts impact on the visible wall"), Prediction.GetComponent() == Wall);
+		}
+
+		Fixture.Key(EKeys::LeftMouseButton, true);
+		Fixture.Key(EKeys::LeftMouseButton, false);
+		if (!TestEqual(TEXT("Sight does not spawn projectiles; firing spawns one"), Shots.Shots.Num(), Before + 1))
+		{
+			return false;
+		}
+		const TWeakObjectPtr<AShooterProjectile> Projectile = Shots.Shots.Last().Projectile;
+		if (!TestTrue(TEXT("Shot is initially live"), Projectile.IsValid())) { return false; }
+		const USphereComponent* Collision = Projectile->FindComponentByClass<USphereComponent>();
+		if (!TestNotNull(TEXT("Shot has collision"), Collision)) { return false; }
+		const int32 PreviousImpacts = Impacts.Effects.Num();
+		for (int32 Frame = 0; Frame < 2400 && Projectile.IsValid()
+		     && Collision->GetCollisionEnabled() != ECollisionEnabled::NoCollision; ++Frame)
+		{
+			Fixture.WeaponStep(0.001f);
+		}
+		const bool bStoppedOnHit = Projectile.IsValid() && Collision->GetCollisionEnabled() == ECollisionEnabled::NoCollision;
+		const AActor* ImpactEffect = Impacts.Effects.Num() > PreviousImpacts ? Impacts.Effects.Last().Get() : nullptr;
+		if (!TestTrue(FString::Printf(TEXT("Slot %d real projectile reaches its first hit"), Slot),
+		              bStoppedOnHit || IsValid(ImpactEffect))) { return false; }
+		const double Error = bStoppedOnHit
+			? FVector::Distance(Prediction.Location, Projectile->GetActorLocation())
+			: FMath::Min(FVector::Distance(Prediction.Location, ImpactEffect->GetActorLocation()),
+			             FVector::Distance(Prediction.ImpactPoint, ImpactEffect->GetActorLocation()));
+		// Allow authored shot spread and up to one millisecond of travel after contact.
+		TestTrue(FString::Printf(TEXT("Slot %d sight agrees with actual projectile collision (%.1f cm)"), Slot, Error),
+		         Error < (Slot == 0 ? 27.0 : 42.0));
+		if (Projectile.IsValid()) { Projectile->Destroy(); }
+		if (IsValid(ImpactEffect)) { Impacts.Effects.Last()->Destroy(); }
+	}
+
+	Character->SetWeaponHolstered(true);
+	FHitResult HolsteredHit;
+	TestFalse(TEXT("A holstered launcher has no impact prediction"),
+	          Character->GetEquippedWeapon()->PredictProjectileImpact(HolsteredHit));
+
+	if (!Character->SelectWeaponSlot(0)) { return false; }
+	Fixture.Controller->SetControlRotation(FRotator(65, 0, 0));
+	FMinimalViewInfo View;
+	Fixture.CalcCamera(0.0f, View);
+	FHitResult OpenSkyHit;
+	TestFalse(TEXT("A pistol aimed into open sky reports no impact"),
+	          Character->GetEquippedWeapon()->PredictProjectileImpact(OpenSkyHit));
+	TestFalse(TEXT("Missing prediction leaves no stale blocking hit"), OpenSkyHit.bBlockingHit);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFpsGrenadeProjectileTest, "MyFps.Weapons.LibraryGrenadeCollisionAndExplosion",
                                  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -2833,6 +2924,10 @@ bool FFpsCloseWallProjectileTest::RunTest(const FString& Parameters)
 			GetPropertyValue_InContainer(Rifle);
 		TestTrue(TEXT("Fixture exercises muzzle spawn beyond a nearby wall"),
 		         FVector::DotProduct(OldSpawn - ViewOrigin, Forward) > WallDistance + WallHalfDepth);
+		FHitResult NearWallPrediction;
+		TestTrue(TEXT("Sight stays on the near side of the wall when the muzzle clips through"),
+		         Rifle->PredictProjectileImpact(NearWallPrediction) && NearWallPrediction.GetComponent() == Wall
+		         && FMath::IsNearlyEqual(FVector::DotProduct(NearWallPrediction.ImpactPoint - ViewOrigin, Forward), FrontDepth, 1.0));
 		const int32 Before = Recorder.Shots.Num();
 		Fixture.Key(EKeys::LeftMouseButton, true);
 		Fixture.Key(EKeys::LeftMouseButton, false);

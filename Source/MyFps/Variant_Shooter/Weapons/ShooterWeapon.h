@@ -181,11 +181,25 @@ protected:
 	/** Fire a projectile towards the target location */
 	virtual bool FireProjectile(const FVector& TargetLocation);
 
-	/** Calculates the spawn transform for projectiles shot by this weapon */
+	/** Prediction never consumes spread RNG or logs an expected blocked-view warning. */
+	enum class EProjectileSpawnMode : uint8 { Fire, Predict };
+
 	/** Returns false if the player's view already overlaps a projectile blocker. */
-	bool CalculateProjectileSpawnTransform(const FVector& TargetLocation, FTransform& OutTransform) const;
+	bool CalculateProjectileSpawnTransform(const FVector& TargetLocation, FTransform& OutTransform,
+		EProjectileSpawnMode Mode = EProjectileSpawnMode::Fire) const;
+
+	/** Invalid asset configuration should be reported once, not every HUD paint. */
+	mutable bool bLoggedAimPredictionError = false;
 
 public:
+	/**
+	 * Nominal (no random spread) first swept-sphere contact for the equipped armed player's projectile.
+	 * Uses the current scene (no future target motion), at most 10 seconds or the shorter authored lifespan.
+	 * False clears OutHit: no contact in that horizon, blocked spawn, or unavailable prediction.
+	 */
+	UFUNCTION(BlueprintPure, Category="Weapon|Aim")
+	bool PredictProjectileImpact(FHitResult& OutHit) const;
+
 	/** Returns the first person mesh */
 	UFUNCTION(BlueprintPure, Category="Weapon")
 	USkeletalMeshComponent* GetFirstPersonMesh() const { return FirstPersonMesh; };
