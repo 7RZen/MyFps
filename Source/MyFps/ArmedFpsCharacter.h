@@ -30,7 +30,7 @@ struct MYFPS_API FArmedWeaponPresentation
 
 	/** IK goal only: camera-space weapon pose (+Y barrel, +Z up). Never reattaches the gun. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Weapons|Aim")
-	FTransform AimWeaponCameraTransform = FTransform(FRotator(0, -90, 0), FVector(35, 8, -10));
+	FTransform AimWeaponCameraTransform = FTransform(FRotator(0, -90, 0), FVector(35, 8, -20));
 };
 
 /** Quantum-compatible player using the shooter library's inventory/projectiles. */

@@ -2036,9 +2036,9 @@ bool FFpsHoldAimPoseTest::RunTest(const FString& Parameters)
 		AddInfo(FString::Printf(TEXT("Slot %d pitch %.0f: gun in view %s, barrel alignment %.4f"),
 		                        Character->GetCurrentWeaponSlot(), Fixture.Controller->GetControlRotation().Pitch,
 		                        *CameraGun.ToString(), Alignment));
-		TestTrue(TEXT("Held arm puts gun forward, right and just below view"),
-		         CameraGun.X > 15 && CameraGun.X < 55 && CameraGun.Y > -2 && CameraGun.Y < 20 && CameraGun.Z > -20 &&
-		         CameraGun.Z < 2);
+		TestTrue(TEXT("Held arm keeps gun forward, right and below view"),
+		         CameraGun.X > 15 && CameraGun.X < 55 && CameraGun.Y > -2 && CameraGun.Y < 20 && CameraGun.Z > -30 &&
+		         CameraGun.Z < -10);
 		TestTrue(TEXT("Actual +Y barrel aligns with view including control pitch"), Alignment > 0.97);
 		TestTrue(TEXT("Grip remains on evaluated follower Weapon socket with unchanged fine adjustment"),
 		         Gun->GetAttachParent() == Follower && Gun->GetAttachSocketName() == TEXT("Weapon")
