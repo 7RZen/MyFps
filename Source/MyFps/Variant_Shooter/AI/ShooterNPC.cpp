@@ -14,10 +14,47 @@
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "TimerManager.h"
+#include "Net/UnrealNetwork.h"
+#include "ShooterCharacter.h"
+
+AShooterNPC::AShooterNPC()
+{
+	bReplicates = true;
+	SetReplicateMovement(true);
+}
+
+void AShooterNPC::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AShooterNPC, CurrentHP);
+	DOREPLIFETIME(AShooterNPC, bIsDead);
+	DOREPLIFETIME(AShooterNPC, Weapon);
+}
+
+void AShooterNPC::OnRep_Weapon()
+{
+	if (IsValid(Weapon)) { Weapon->RefreshPresentation(); }
+}
 
 void AShooterNPC::BeginPlay()
 {
 	Super::BeginPlay();
+	if (!HasAuthority() || GetNetMode() == NM_Client)
+	{
+		OnRep_Weapon();
+		OnRep_Dead();
+		return;
+	}
+	if (GetNetMode() != NM_Standalone)
+	{
+		SetReplicates(true);
+		SetReplicateMovement(true);
+	}
+	if (GetNetMode() == NM_DedicatedServer)
+	{
+		GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+		GetFirstPersonMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	}
 
 	// spawn the weapon
 	FActorSpawnParameters SpawnParams;
@@ -34,27 +71,25 @@ void AShooterNPC::BeginPlay()
 
 void AShooterNPC::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	if (ActorHasTag(PostOfficePerception::GuardTag))
-	{
-		StopShooting();
-	}
+	StopShooting();
+	if (HasAuthority() && IsValid(Weapon)) { Weapon->Destroy(); }
 	Super::EndPlay(EndPlayReason);
 
 	// clear the death timer
-	GetWorld()->GetTimerManager().ClearTimer(DeathTimer);
+	if (UWorld* World = GetWorld()) { World->GetTimerManager().ClearTimer(DeathTimer); }
 }
 
 float AShooterNPC::TakeDamage(float Damage, const struct FDamageEvent& DamageEvent, AController* EventInstigator,
                               AActor* DamageCauser)
 {
 	// ignore if already dead
-	if (bIsDead)
+	if (!HasAuthority() || GetNetMode() == NM_Client || bIsDead || !FMath::IsFinite(Damage) || Damage <= 0.0f)
 	{
 		return 0.0f;
 	}
 
 	// Reduce HP
-	CurrentHP -= Damage;
+	CurrentHP = FMath::Max(0.0f, CurrentHP - Damage);
 
 	// Have we depleted HP?
 	if (CurrentHP <= 0.0f)
@@ -158,7 +193,7 @@ void AShooterNPC::OnWeaponDeactivated(AShooterWeapon* InWeapon)
 void AShooterNPC::OnSemiWeaponRefire()
 {
 	// are we still shooting?
-	if (bIsShooting)
+	if (HasAuthority() && bIsShooting && IsValid(Weapon) && !bIsDead)
 	{
 		// fire the weapon
 		Weapon->StartFiring();
@@ -168,13 +203,15 @@ void AShooterNPC::OnSemiWeaponRefire()
 void AShooterNPC::Die()
 {
 	// ignore if already dead
-	if (bIsDead)
+	if (!HasAuthority() || bIsDead)
 	{
 		return;
 	}
 
 	// raise the dead flag
 	bIsDead = true;
+	StopShooting();
+	if (IsValid(Weapon)) { Weapon->DeactivateWeapon(); }
 
 	// grant the death tag to the character
 	Tags.Add(DeathTag);
@@ -188,21 +225,32 @@ void AShooterNPC::Die()
 		GM->IncrementTeamScore(TeamByte);
 	}
 
+	OnRep_Dead();
+	ForceNetUpdate();
+
+	// schedule actor destruction (only the server owns corpse lifetime).
+	GetWorld()->GetTimerManager().SetTimer(DeathTimer, this, &AShooterNPC::DeferredDestruction,
+		FMath::Max(DeferredDestructionTime, 0.01f), false);
+}
+
+void AShooterNPC::OnRep_Dead()
+{
+	if (!bIsDead || bDeathPresented) { return; }
+	bDeathPresented = true;
+	Tags.AddUnique(DeathTag);
 	// disable capsule collision
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	// stop movement
 	GetCharacterMovement()->StopMovementImmediately();
 	GetCharacterMovement()->StopActiveMovement();
+	GetCharacterMovement()->DisableMovement();
 
 	// enable ragdoll physics on the third person mesh
 	GetMesh()->SetCollisionProfileName(RagdollCollisionProfile);
 	GetMesh()->SetSimulatePhysics(true);
 	GetMesh()->SetPhysicsBlendWeight(1.0f);
 
-	// schedule actor destruction
-	GetWorld()->GetTimerManager().SetTimer(DeathTimer, this, &AShooterNPC::DeferredDestruction, DeferredDestructionTime,
-	                                       false);
 }
 
 void AShooterNPC::DeferredDestruction()
@@ -212,6 +260,7 @@ void AShooterNPC::DeferredDestruction()
 
 void AShooterNPC::StartShooting(AActor* ActorToShoot)
 {
+	if (!HasAuthority() || GetNetMode() == NM_Client || bIsDead || !IsValid(ActorToShoot)) { return; }
 	if (ActorHasTag(PostOfficePerception::GuardTag))
 	{
 		const AShooterAIController* ShooterController = Cast<AShooterAIController>(GetController());
@@ -257,6 +306,11 @@ void AShooterNPC::StopShooting()
 
 bool AShooterNPC::CanShootCurrentTarget() const
 {
+	if (!HasAuthority() || GetNetMode() == NM_Client || bIsDead) { return false; }
+	if (const AShooterCharacter* Target = Cast<AShooterCharacter>(CurrentAimTarget.Get()); Target && Target->IsDead())
+	{
+		return false;
+	}
 	if (!ActorHasTag(PostOfficePerception::GuardTag)) { return true; }
 	const AShooterAIController* ShooterController = Cast<AShooterAIController>(GetController());
 	AActor* AimActor = CurrentAimTarget.Get();

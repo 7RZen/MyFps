@@ -23,8 +23,10 @@ class MYFPS_API AShooterNPC : public AMyFpsCharacter, public IShooterWeaponHolde
 
 public:
 	/** Current HP for this character. It dies if it reaches zero through damage */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Damage")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category="Damage")
 	float CurrentHP = 100.0f;
+	AShooterNPC();
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 protected:
 	/** Name of the collision profile to use during ragdoll death */
@@ -44,7 +46,7 @@ protected:
 	FName DeathTag = FName("Dead");
 
 	/** Pointer to the equipped weapon */
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, ReplicatedUsing=OnRep_Weapon)
 	TObjectPtr<AShooterWeapon> Weapon;
 
 	/** Type of weapon to spawn for this character */
@@ -82,7 +84,9 @@ protected:
 	bool bIsShooting = false;
 
 	/** If true, this character has already died */
+	UPROPERTY(ReplicatedUsing=OnRep_Dead)
 	bool bIsDead = false;
+	bool bDeathPresented = false;
 
 	/** Deferred destruction on death timer */
 	FTimerHandle DeathTimer;
@@ -92,6 +96,12 @@ public:
 	FPawnDeathDelegate OnPawnDeath;
 
 protected:
+	UFUNCTION()
+	void OnRep_Dead();
+
+	UFUNCTION()
+	void OnRep_Weapon();
+
 	/** Gameplay initialization */
 	virtual void BeginPlay() override;
 

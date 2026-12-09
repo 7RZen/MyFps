@@ -76,7 +76,7 @@ protected:
 	TSubclassOf<AActor> ImpactEffectClass;
 
 	/** Normal-ammo actor scale; alternate ammo doubles it per shot, independently of component animation. */
-	UPROPERTY(EditDefaultsOnly, Category="Projectile|Impact Visual", meta=(ClampMin="0.001", ClampMax="1"))
+	UPROPERTY(EditDefaultsOnly, Replicated, Category="Projectile|Impact Visual", meta=(ClampMin="0.001", ClampMax="1"))
 	float ImpactEffectScale = 0.05f;
 
 	/** Safety lifetime for the independent effect, not the projectile's destruction delay. */
@@ -84,6 +84,7 @@ protected:
 	float ImpactEffectLifetime = 0.3f;
 
 	/** If true, this projectile has already hit another surface */
+	UPROPERTY(ReplicatedUsing=OnRep_Hit)
 	bool bHit = false;
 
 	/** How long to wait after a hit before destroying this projectile */
@@ -99,8 +100,15 @@ public:
 
 	/** Constructor */
 	AShooterProjectile();
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 protected:
+	UFUNCTION()
+	void OnRep_Hit();
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastImpact(const FHitResult& Hit);
+
 	/** Gameplay initialization */
 	virtual void BeginPlay() override;
 

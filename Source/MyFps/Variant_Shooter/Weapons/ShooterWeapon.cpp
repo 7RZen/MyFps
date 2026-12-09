@@ -23,9 +23,14 @@
 #include "ShooterNPC.h"
 #include "PostOfficePerception.h"
 #include "Perception/AISense_Hearing.h"
+#include "ShooterCharacter.h"
+#include "Net/UnrealNetwork.h"
+#include "GameFramework/GameStateBase.h"
 
 AShooterWeapon::AShooterWeapon()
 {
+	bReplicates = true;
+	bNetUseOwnerRelevancy = true;
 	PrimaryActorTick.bCanEverTick = true;
 
 	// create the root
@@ -51,23 +56,70 @@ AShooterWeapon::AShooterWeapon()
 void AShooterWeapon::BeginPlay()
 {
 	Super::BeginPlay();
+	if (HasAuthority() && GetNetMode() != NM_Standalone) { SetReplicates(true); }
+	if (GetNetMode() == NM_DedicatedServer)
+	{
+		FirstPersonMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+		ThirdPersonMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	}
 
-	HolderActor = GetOwner();
-	PawnOwner = Cast<APawn>(GetOwner());
-	IShooterWeaponHolder* WeaponOwner = GetWeaponOwner();
-	if (!WeaponOwner || !PawnOwner.IsValid())
+	if (HasAuthority()) { CurrentBullets = MagazineSize; }
+	RefreshPresentation();
+	if (HasAuthority() && (!GetWeaponOwner() || !PawnOwner.IsValid()))
 	{
 		UE_LOG(LogMyFps, Error, TEXT("%s: weapon requires a pawn owner implementing ShooterWeaponHolder."), *GetName());
 		Destroy();
-		return;
 	}
+}
+
+void AShooterWeapon::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AShooterWeapon, bIsActive);
+	DOREPLIFETIME(AShooterWeapon, bManualMagazineReload);
+	DOREPLIFETIME(AShooterWeapon, bInfiniteAmmo);
+	DOREPLIFETIME_CONDITION(AShooterWeapon, CurrentBullets, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(AShooterWeapon, AmmoType, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(AShooterWeapon, bReloading, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(AShooterWeapon, ReloadEndTime, COND_OwnerOnly);
+}
+
+void AShooterWeapon::OnRep_Owner()
+{
+	Super::OnRep_Owner();
+	if (HasActorBegunPlay()) { RefreshPresentation(); }
+}
+
+void AShooterWeapon::OnRep_CombatState()
+{
+	if (!bIsActive) { StopFiring(); }
+	if (bReloading) { bReloadRequestPending = false; }
+	else { bReloadCancelRequested = false; }
+	RefreshPresentation();
+}
+
+void AShooterWeapon::RefreshPresentation()
+{
+	if (HolderActor.Get() != GetOwner())
+	{
+		if (AActor* Previous = HolderActor.Get())
+		{
+			Previous->OnDestroyed.RemoveDynamic(this, &AShooterWeapon::OnOwnerDestroyed);
+		}
+	}
+	HolderActor = GetOwner();
+	PawnOwner = Cast<APawn>(GetOwner());
+	IShooterWeaponHolder* WeaponOwner = GetWeaponOwner();
+	if (!WeaponOwner || !PawnOwner.IsValid()) { return; } // Owner may arrive after the actor channel.
 	GetOwner()->OnDestroyed.AddUniqueDynamic(this, &AShooterWeapon::OnOwnerDestroyed);
-
-	// fill the first ammo clip
-	CurrentBullets = MagazineSize;
-
-	// attach the meshes to the owner
+	SetWeaponVisible(bIsActive);
 	WeaponOwner->AttachWeaponMeshes(this);
+	const AShooterCharacter* Character = Cast<AShooterCharacter>(PawnOwner.Get());
+	if (!HasAuthority() && bIsActive && (!Character || Character->IsEquippedWeapon(this)))
+	{
+		WeaponOwner->OnWeaponActivated(this);
+		WeaponOwner->UpdateWeaponHUD(CurrentBullets, MagazineSize);
+	}
 }
 
 void AShooterWeapon::EndPlay(EEndPlayReason::Type EndPlayReason)
@@ -88,11 +140,12 @@ void AShooterWeapon::EndPlay(EEndPlayReason::Type EndPlayReason)
 void AShooterWeapon::OnOwnerDestroyed(AActor* DestroyedActor)
 {
 	// ensure this weapon is destroyed when the owner is destroyed
-	Destroy();
+	if (HasAuthority()) { Destroy(); }
 }
 
 void AShooterWeapon::ActivateWeapon(const FName& OwnerTag)
 {
+	if (!HasAuthority()) { return; }
 	IShooterWeaponHolder* WeaponOwner = GetWeaponOwner();
 	if (!WeaponOwner || !PawnOwner.IsValid())
 	{
@@ -112,6 +165,11 @@ void AShooterWeapon::ActivateWeapon(const FName& OwnerTag)
 
 void AShooterWeapon::DeactivateWeapon()
 {
+	if (!HasAuthority())
+	{
+		StopFiring();
+		return;
+	}
 	CancelReload();
 	// ensure we're no longer firing this weapon while deactivated
 	StopFiring();
@@ -129,6 +187,15 @@ void AShooterWeapon::DeactivateWeapon()
 
 void AShooterWeapon::StartFiring()
 {
+	if (!HasAuthority())
+	{
+		if (PawnOwner.IsValid() && PawnOwner->IsLocallyControlled() && !bIsFiring)
+		{
+			bIsFiring = true;
+			ServerSetFiring(true);
+		}
+		return;
+	}
 	if (!CanFire() || bIsFiring)
 	{
 		return;
@@ -160,6 +227,10 @@ void AShooterWeapon::StartFiring()
 
 void AShooterWeapon::StopFiring()
 {
+	if (!HasAuthority() && bIsFiring && PawnOwner.IsValid() && PawnOwner->IsLocallyControlled())
+	{
+		ServerSetFiring(false);
+	}
 	// lower the firing flag
 	bIsFiring = false;
 
@@ -168,6 +239,20 @@ void AShooterWeapon::StopFiring()
 	{
 		World->GetTimerManager().ClearTimer(RefireTimer);
 	}
+
+}
+
+void AShooterWeapon::ServerSetFiring_Implementation(bool bFiring)
+{
+	if (bFiring) { StartFiring(); }
+	else { StopFiring(); } // Release is always safe, even after death/switch.
+}
+
+void AShooterWeapon::ServerAmmoOperation_Implementation(uint8 Operation)
+{
+	if (Operation == 0) { StartReload(); }
+	else if (Operation == 1) { ToggleAmmoType(); }
+	else if (Operation == 2) { CancelReload(); }
 }
 
 void AShooterWeapon::Fire()
@@ -245,6 +330,7 @@ void AShooterWeapon::FireCooldownExpired()
 
 bool AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 {
+	if (!HasAuthority() || GetNetMode() == NM_Client || !CanFire() || TargetLocation.ContainsNaN()) { return false; }
 	if (!ProjectileClass)
 	{
 		UE_LOG(LogMyFps, Error, TEXT("%s: no ProjectileClass assigned."), *GetName());
@@ -294,17 +380,7 @@ bool AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 		}
 	}
 
-	// play the firing montage
-	if (IShooterWeaponHolder* WeaponOwner = GetWeaponOwner())
-	{
-		WeaponOwner->PlayFiringMontage(FiringMontage);
-	}
-
-	// add recoil
-	if (IShooterWeaponHolder* WeaponOwner = GetWeaponOwner())
-	{
-		WeaponOwner->AddWeaponRecoil(FiringRecoil);
-	}
+	MulticastShot();
 
 	// update the weapon HUD
 	if (IShooterWeaponHolder* WeaponOwner = GetWeaponOwner())
@@ -312,6 +388,22 @@ bool AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 		WeaponOwner->UpdateWeaponHUD(CurrentBullets, MagazineSize);
 	}
 	return true;
+}
+
+void AShooterWeapon::MulticastShot_Implementation()
+{
+	if (GetNetMode() == NM_DedicatedServer) { return; }
+	// No ammo, cadence or projectile work in this transient cosmetic notification.
+	if (IShooterWeaponHolder* WeaponOwner = GetWeaponOwner())
+	{
+		WeaponOwner->PlayFiringMontage(FiringMontage);
+	}
+
+	// add recoil
+	if (PawnOwner.IsValid() && PawnOwner->IsLocallyControlled())
+	{
+		if (IShooterWeaponHolder* WeaponOwner = GetWeaponOwner()) { WeaponOwner->AddWeaponRecoil(FiringRecoil); }
+	}
 }
 
 IShooterWeaponHolder* AShooterWeapon::GetWeaponOwner() const
@@ -331,10 +423,13 @@ bool AShooterWeapon::CanFire() const
 
 bool AShooterWeapon::CanUseAmmo() const
 {
-	if (!bIsActive || IsActorBeingDestroyed() || !GetWorld() || !GetWeaponOwner() || !PawnOwner.IsValid())
+	if (!HasAuthority() || GetNetMode() == NM_Client || !bIsActive || IsActorBeingDestroyed()
+		|| !GetWorld() || !GetWeaponOwner() || !PawnOwner.IsValid())
 	{
 		return false;
 	}
+	if (const AShooterCharacter* Character = Cast<AShooterCharacter>(PawnOwner.Get());
+		Character && !Character->IsEquippedWeapon(this)) { return false; }
 	if (bManualMagazineReload)
 	{
 		const AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(PawnOwner.Get());
@@ -352,13 +447,15 @@ bool AShooterWeapon::CanUseAmmo() const
 				return false;
 			}
 		}
-		return PawnOwner->InputEnabled() && !PawnOwner->IsMoveInputIgnored();
+		return !PawnOwner->IsLocallyControlled()
+			|| (PawnOwner->InputEnabled() && !PawnOwner->IsMoveInputIgnored());
 	}
 	return true;
 }
 
 void AShooterWeapon::SetManualMagazineReload(bool bEnabled)
 {
+	if (!HasAuthority()) { return; }
 	if (bManualMagazineReload == bEnabled) { return; }
 	CancelReload();
 	StopFiring();
@@ -376,10 +473,22 @@ void AShooterWeapon::NotifyAmmoOperation()
 
 bool AShooterWeapon::StartReload()
 {
+	if (!HasAuthority())
+	{
+		if (PawnOwner.IsValid() && PawnOwner->IsLocallyControlled())
+		{
+			bReloadRequestPending = true;
+			bReloadCancelRequested = false;
+			NotifyAmmoOperation();
+			ServerAmmoOperation(0);
+		}
+		return false; // Request sent; completion is authoritative, never optimistic success.
+	}
 	if (!bManualMagazineReload || !CanUseAmmo() || bReloading || CurrentBullets >= MagazineSize
 		|| MagazineSize <= 0) { return false; }
 	StopFiring();
 	bReloading = true;
+	ReloadEndTime = GetWorld()->GetTimeSeconds() + GetReloadTime();
 	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &AShooterWeapon::FinishReload, GetReloadTime(), false);
 	NotifyAmmoOperation();
 	return true;
@@ -387,7 +496,19 @@ bool AShooterWeapon::StartReload()
 
 void AShooterWeapon::CancelReload()
 {
+	if (!HasAuthority())
+	{
+		if ((bReloadRequestPending || bReloading) && !bReloadCancelRequested
+			&& PawnOwner.IsValid() && PawnOwner->IsLocallyControlled())
+		{
+			bReloadCancelRequested = true;
+			bReloadRequestPending = false;
+			ServerAmmoOperation(2);
+		}
+		return;
+	}
 	bReloading = false;
+	ReloadEndTime = 0.0f;
 	if (UWorld* World = GetWorld()) { World->GetTimerManager().ClearTimer(ReloadTimer); }
 }
 
@@ -395,12 +516,14 @@ void AShooterWeapon::FinishReload()
 {
 	if (!bReloading) { return; }
 	// Reconcile flush/focus/input state before committing ammo, even if movement didn't tick.
-	if (AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(HolderActor.Get()))
+	if (AArmedFpsCharacter* Character = Cast<AArmedFpsCharacter>(HolderActor.Get());
+		Character && Character->IsLocallyControlled())
 	{
 		Character->ValidateWeaponAmmoInput();
 	}
 	if (!bReloading || !CanUseAmmo()) { CancelReload(); return; }
 	bReloading = false;
+	ReloadEndTime = 0.0f;
 	CurrentBullets = MagazineSize;
 	NotifyAmmoOperation(); // Samples buttons pressed while the weapon was busy.
 	if (IShooterWeaponHolder* WeaponOwner = GetWeaponOwner())
@@ -411,12 +534,28 @@ void AShooterWeapon::FinishReload()
 
 float AShooterWeapon::GetReloadRemainingTime() const
 {
+	if (!HasAuthority())
+	{
+		const AGameStateBase* State = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+		return bReloading && State ? FMath::Max(0.0f, ReloadEndTime - State->GetServerWorldTimeSeconds()) : 0.0f;
+	}
 	return bReloading && GetWorld() ? FMath::Max(0.0f, GetWorld()->GetTimerManager().GetTimerRemaining(ReloadTimer)) : 0.0f;
 }
 
 bool AShooterWeapon::ToggleAmmoType()
 {
+	if (!HasAuthority())
+	{
+		if (PawnOwner.IsValid() && PawnOwner->IsLocallyControlled())
+		{
+			NotifyAmmoOperation();
+			ServerAmmoOperation(1);
+		}
+		return false;
+	}
 	if (!bManualMagazineReload || !CanUseAmmo()) { return false; }
+	if (GetNetMode() != NM_Standalone && GetWorld()->GetTimeSeconds() - LastAmmoToggleTime < 0.5) { return false; }
+	LastAmmoToggleTime = GetWorld()->GetTimeSeconds();
 	CancelReload();
 	StopFiring();
 	AmmoType = AmmoType == EShooterAmmoType::Normal ? EShooterAmmoType::Explosive : EShooterAmmoType::Normal;
@@ -610,7 +749,7 @@ bool AShooterWeapon::CalculateProjectileSpawnTransform(const FVector& TargetLoca
 		QueryParams.AddIgnoredActor(GetOwner());
 		FHitResult Obstruction;
 		const FVector ViewOrigin = Camera->GetComponentLocation();
-		ViewForward = Camera->GetForwardVector();
+		ViewForward = GetNetMode() != NM_Standalone ? PlayerCharacter->GetBaseAimRotation().Vector() : Camera->GetForwardVector();
 		if (GetWorld()->SweepSingleByChannel(Obstruction, ViewOrigin, SpawnLoc, FQuat::Identity,
 		                                     Collision->GetCollisionObjectType(), FCollisionShape::MakeSphere(Radius),
 		                                     QueryParams,

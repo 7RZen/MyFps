@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "MyFpsCharacter.h"
+#include "MyFpsCharacterMovementComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -33,7 +34,8 @@ float UMyFpsPlayerTuning::ValidateFloat(const TCHAR* Name, float Value, float Mi
 	return Value;
 }
 
-AMyFpsCharacter::AMyFpsCharacter()
+AMyFpsCharacter::AMyFpsCharacter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UMyFpsCharacterMovementComponent>(ACharacter::CharacterMovementComponentName))
 {
 	// Set size for collision capsule
 	GetCapsuleComponent()->InitCapsuleSize(55.f, 96.0f);
@@ -203,6 +205,15 @@ void AMyFpsCharacter::DoMove(float Right, float Forward)
 
 void AMyFpsCharacter::DoJumpStart()
 {
+	if (GetFpsCharacterMovement()->UsesNetworkMovement())
+	{
+		if (!CanUseAdvancedMovement() || bJumpHeld) { return; }
+		bJumpHeld = true;
+		bCrouchFromInput = false;
+		GetFpsCharacterMovement()->SetHeld(MyFpsMove::Ctrl, false);
+		GetFpsCharacterMovement()->QueueEvent(MyFpsMove::Jump);
+		return;
+	}
 	if (bEnableAdvancedMovement)
 	{
 		if (!CanUseAdvancedMovement() || bJumpHeld)
@@ -235,6 +246,7 @@ void AMyFpsCharacter::DoJumpEnd()
 {
 	bJumpHeld = false;
 	bJumpFromInput = false;
+	if (GetFpsCharacterMovement()->UsesNetworkMovement()) { return; }
 	// pass StopJumping to the character
 	StopJumping();
 }
@@ -242,7 +254,14 @@ void AMyFpsCharacter::DoJumpEnd()
 void AMyFpsCharacter::BeginPlay()
 {
 	Super::BeginPlay();
-	if (!bEnableAdvancedMovement)
+	if (!HasAuthority()) { GetFpsCharacterMovement()->ApplyInitialNetworkTuning(); }
+	InitializeAdvancedMovement();
+	GetFpsCharacterMovement()->InitializeNetworkMovement();
+}
+
+void AMyFpsCharacter::InitializeAdvancedMovement()
+{
+	if (!bEnableAdvancedMovement || bMovementInitialized)
 	{
 		return;
 	}
@@ -283,6 +302,7 @@ void AMyFpsCharacter::BeginPlay()
 void AMyFpsCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	ResetAdvancedMovementInput();
+	GetFpsCharacterMovement()->ResetForOwnerLifecycle();
 	RemoveMovementContext();
 	ClearCharacterInputBindings();
 	OnCharacterMovementUpdated.RemoveDynamic(this, &AMyFpsCharacter::MovementUpdated);
@@ -292,15 +312,94 @@ void AMyFpsCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
+bool AMyFpsCharacter::CanSimulateAdvancedMovement() const
+{
+	if (GetFpsCharacterMovement()->UsesNetworkMovement() && !GetFpsCharacterMovement()->IsNetworkMovementReady())
+	{
+		return false;
+	}
+	return bEnableAdvancedMovement && bMovementInitialized && GetCharacterMovement()->IsActive()
+		&& (GetCharacterMovement()->IsMovingOnGround() || GetCharacterMovement()->IsFalling());
+}
+
 bool AMyFpsCharacter::CanUseAdvancedMovement() const
 {
-	return bEnableAdvancedMovement && bMovementInitialized && Controller && InputEnabled()
-		&& !IsMoveInputIgnored() && GetCharacterMovement()->IsActive()
-		&& (GetCharacterMovement()->IsMovingOnGround() || GetCharacterMovement()->IsFalling());
+	return CanSimulateAdvancedMovement() && Controller && InputEnabled() && !IsMoveInputIgnored();
+}
+
+UMyFpsCharacterMovementComponent* AMyFpsCharacter::GetFpsCharacterMovement() const
+{
+	return CastChecked<UMyFpsCharacterMovementComponent>(GetCharacterMovement());
+}
+
+void AMyFpsCharacter::CheckJumpInput(float DeltaTime)
+{
+	if (GetFpsCharacterMovement()->UsesNetworkMovement())
+	{
+		if (!GetFpsCharacterMovement()->IsNetworkMovementReady())
+		{
+			bPressedJump = false;
+			return;
+		}
+		GetFpsCharacterMovement()->PrepareNetworkMove();
+	}
+	Super::CheckJumpInput(DeltaTime);
+}
+
+void AMyFpsCharacter::OnRep_IsCrouched()
+{
+	if (GetFpsCharacterMovement()->UsesNetworkMovement())
+	{
+		// Native crouch replication has no prone height. Use the persistent actual presentation instead.
+		GetFpsCharacterMovement()->ApplyProxyPresentation();
+		return;
+	}
+	Super::OnRep_IsCrouched();
+}
+
+FMyFpsNativeJumpState AMyFpsCharacter::CaptureNetworkJumpState() const
+{
+	FMyFpsNativeJumpState State;
+	State.Count = JumpCurrentCount;
+	State.PreJumpCount = JumpCurrentCountPreJump;
+	State.HoldTime = JumpKeyHoldTime;
+	State.ForceRemaining = JumpForceTimeRemaining;
+	State.bPressed = bPressedJump;
+	State.bWasJumping = bWasJumping;
+	return State;
+}
+
+void AMyFpsCharacter::RestoreNetworkJumpState(const FMyFpsNativeJumpState& State)
+{
+	JumpCurrentCount = State.Count;
+	JumpCurrentCountPreJump = State.PreJumpCount;
+	JumpKeyHoldTime = State.HoldTime;
+	JumpForceTimeRemaining = State.ForceRemaining;
+	bPressedJump = State.bPressed;
+	bWasJumping = State.bWasJumping;
+}
+
+void AMyFpsCharacter::RestoreNetworkCapsule(float Radius, float HalfHeight, bool bCrouched)
+{
+	// A correction/presentation already includes the authoritative capsule-center position.
+	// Do not move its base again, query clearance, or invoke crouch Blueprint/gameplay events.
+	SetIsCrouched(bCrouched);
+	GetCapsuleComponent()->SetCapsuleSize(Radius, HalfHeight, false);
+	const AMyFpsCharacter* Defaults = GetClass()->GetDefaultObject<AMyFpsCharacter>();
+	BaseTranslationOffset.Z = Defaults->GetMesh()->GetRelativeLocation().Z
+		+ (bCrouched ? StandingCapsuleHalfHeight - HalfHeight : 0.f);
+	FVector MeshLocation = GetMesh()->GetRelativeLocation();
+	MeshLocation.Z = BaseTranslationOffset.Z;
+	GetMesh()->SetRelativeLocation(MeshLocation);
+	RecalculateBaseEyeHeight();
 }
 
 EFpsMovementStance AMyFpsCharacter::GetMovementStance() const
 {
+	if (GetFpsCharacterMovement()->UsesNetworkMovement() && GetLocalRole() == ROLE_SimulatedProxy)
+	{
+		return EFpsMovementStance(GetFpsCharacterMovement()->GetPresentation().Stance);
+	}
 	if (bSliding)
 	{
 		return EFpsMovementStance::Sliding;
@@ -317,7 +416,14 @@ EFpsMovementStance AMyFpsCharacter::GetMovementStance() const
 
 bool AMyFpsCharacter::IsTacticalSprinting() const
 {
-	return CanUseAdvancedMovement() && bSprintHeld && !bWalkHeld && GetMovementStance() == EFpsMovementStance::Standing;
+	if (GetFpsCharacterMovement()->UsesNetworkMovement() && GetLocalRole() == ROLE_SimulatedProxy)
+	{
+		return GetFpsCharacterMovement()->GetPresentation().bSprinting;
+	}
+	// Network speed/presentation reflects simulated commands, not the server's local input availability.
+	const bool bEligible = GetFpsCharacterMovement()->UsesNetworkMovement()
+		? CanSimulateAdvancedMovement() : CanUseAdvancedMovement();
+	return bEligible && bSprintHeld && !bWalkHeld && GetMovementStance() == EFpsMovementStance::Standing;
 }
 
 void AMyFpsCharacter::UpdateMovementSpeed()
@@ -376,6 +482,11 @@ void AMyFpsCharacter::UpdateStance()
 void AMyFpsCharacter::SetTacticalSprint(bool bHeld)
 {
 	bSprintFromInput = false;
+	if (GetFpsCharacterMovement()->UsesNetworkMovement())
+	{
+		GetFpsCharacterMovement()->SetHeld(MyFpsMove::Sprint, bHeld && CanUseAdvancedMovement());
+		return;
+	}
 	bSprintHeld = bHeld && CanUseAdvancedMovement();
 	UpdateMovementSpeed();
 }
@@ -383,6 +494,11 @@ void AMyFpsCharacter::SetTacticalSprint(bool bHeld)
 void AMyFpsCharacter::SetWalking(bool bHeld)
 {
 	bWalkFromInput = false;
+	if (GetFpsCharacterMovement()->UsesNetworkMovement())
+	{
+		GetFpsCharacterMovement()->SetHeld(MyFpsMove::Walk, bHeld && CanUseAdvancedMovement());
+		return;
+	}
 	bWalkHeld = bHeld && CanUseAdvancedMovement();
 	UpdateMovementSpeed();
 }
@@ -394,6 +510,11 @@ void AMyFpsCharacter::SetCrouchHeld(bool bHeld)
 		return;
 	}
 	bCrouchFromInput = false;
+	if (GetFpsCharacterMovement()->UsesNetworkMovement())
+	{
+		GetFpsCharacterMovement()->SetHeld(MyFpsMove::Ctrl, bHeld && CanUseAdvancedMovement());
+		return;
+	}
 	bCrouchHeld = bHeld && CanUseAdvancedMovement();
 	// Ctrl takes priority over a prone toggle only when pressed, not on release.
 	if (bCrouchHeld)
@@ -409,6 +530,11 @@ bool AMyFpsCharacter::ToggleProne()
 	{
 		return false;
 	}
+	if (GetFpsCharacterMovement()->UsesNetworkMovement())
+	{
+		GetFpsCharacterMovement()->QueueEvent(MyFpsMove::Prone);
+		return true;
+	}
 	bProneRequested = !bProneRequested;
 	UpdateStance();
 	return true;
@@ -417,11 +543,19 @@ bool AMyFpsCharacter::ToggleProne()
 bool AMyFpsCharacter::TryStartSlide()
 {
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	const bool bCommandDriven = GetFpsCharacterMovement()->UsesNetworkMovement()
+		&& GetFpsCharacterMovement()->IsApplyingCommands();
+	const bool bEligible = bCommandDriven ? CanSimulateAdvancedMovement() : CanUseAdvancedMovement();
 	const float Speed = Movement->Velocity.Size2D();
-	if (!CanUseAdvancedMovement() || !Movement->IsMovingOnGround() || bSliding ||
+	if (!bEligible || !Movement->IsMovingOnGround() || bSliding ||
 		GetMovementStance() != EFpsMovementStance::Standing || Speed < SlideMinimumStartSpeed)
 	{
 		return false;
+	}
+	if (GetFpsCharacterMovement()->UsesNetworkMovement() && !GetFpsCharacterMovement()->IsApplyingCommands())
+	{
+		GetFpsCharacterMovement()->QueueEvent(MyFpsMove::Slide);
+		return true;
 	}
 	SavedGroundFriction = Movement->GroundFriction;
 	SavedBrakingDeceleration = Movement->BrakingDecelerationWalking;
@@ -473,6 +607,13 @@ void AMyFpsCharacter::EndSlide()
 void AMyFpsCharacter::ResetAdvancedMovementInput()
 {
 	FootstepDistance = 0.0f;
+	if (GetFpsCharacterMovement()->UsesNetworkMovement())
+	{
+		if (IsLocallyControlled()) { GetFpsCharacterMovement()->CancelInput(); }
+		bSprintFromInput = bWalkFromInput = bCrouchFromInput = bJumpFromInput = false;
+		bJumpHeld = false;
+		return;
+	}
 	if (!bEnableAdvancedMovement)
 	{
 		return;
@@ -488,11 +629,29 @@ void AMyFpsCharacter::ResetAdvancedMovementInput()
 
 void AMyFpsCharacter::MovementUpdated(float DeltaSeconds, FVector OldLocation, FVector OldVelocity)
 {
+	// Network simulation, including replay, belongs to CMC hooks, not this external post-tick delegate.
+	if (GetFpsCharacterMovement()->UsesNetworkMovement()) { return; }
 	if (!CanUseAdvancedMovement())
 	{
 		ResetAdvancedMovementInput();
 		return;
 	}
+	ReconcileAdvancedMovementInput();
+	if (bSliding)
+	{
+		SlideElapsed += DeltaSeconds;
+		if (!GetCharacterMovement()->IsMovingOnGround() || SlideElapsed >= SlideDuration ||
+			GetVelocity().Size2D() < SlideExitSpeed)
+		{
+			EndSlide();
+		}
+	}
+	UpdateStance();
+	UpdatePlayerFootstepNoise(DeltaSeconds, OldLocation, OldVelocity);
+}
+
+void AMyFpsCharacter::ReconcileAdvancedMovementInput()
+{
 	// Some input-stack/focus changes can suppress Completed. Only reconcile holds
 	// originating in Enhanced Input; Blueprint/touch calls remain independently usable.
 	if (const APlayerController* PC = Cast<APlayerController>(Controller))
@@ -505,17 +664,6 @@ void AMyFpsCharacter::MovementUpdated(float DeltaSeconds, FVector OldLocation, F
 			if (bJumpFromInput && Input->GetActionValue(JumpAction).GetMagnitude() == 0.0f) { DoJumpEnd(); }
 		}
 	}
-	if (bSliding)
-	{
-		SlideElapsed += DeltaSeconds;
-		if (!GetCharacterMovement()->IsMovingOnGround() || SlideElapsed >= SlideDuration ||
-			GetVelocity().Size2D() < SlideExitSpeed)
-		{
-			EndSlide();
-		}
-	}
-	UpdateStance();
-	UpdatePlayerFootstepNoise(DeltaSeconds, OldLocation, OldVelocity);
 }
 
 void AMyFpsCharacter::UpdatePlayerFootstepNoise(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
@@ -580,6 +728,7 @@ void AMyFpsCharacter::UpdatePlayerFootstepNoise(float DeltaSeconds, const FVecto
 void AMyFpsCharacter::CapsuleHit(UPrimitiveComponent* HitComponent, AActor* OtherActor,
                                  UPrimitiveComponent* OtherComponent, FVector NormalImpulse, const FHitResult& Hit)
 {
+	if (GetFpsCharacterMovement()->UsesNetworkMovement()) { return; } // CMC HandleImpact handles network slides.
 	if (bSliding && Hit.bBlockingHit && !GetCharacterMovement()->IsWalkable(Hit) &&
 		FVector::DotProduct(Hit.ImpactNormal.GetSafeNormal2D(), (Hit.TraceEnd - Hit.TraceStart).GetSafeNormal2D()) < -
 		0.2f)
@@ -592,6 +741,11 @@ void AMyFpsCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, uint
 {
 	Super::OnMovementModeChanged(PrevMovementMode, PreviousCustomMode);
 	FootstepDistance = 0.0f;
+	if (GetFpsCharacterMovement()->UsesNetworkMovement())
+	{
+		GetFpsCharacterMovement()->NetworkMovementModeChanged();
+		return;
+	}
 	if (bMovementInitialized)
 	{
 		if (GetCharacterMovement()->IsMovingOnGround())
@@ -713,6 +867,7 @@ void AMyFpsCharacter::ClearCharacterInputBindings()
 void AMyFpsCharacter::PawnClientRestart()
 {
 	ResetAdvancedMovementInput();
+	GetFpsCharacterMovement()->ResetForOwnerLifecycle();
 	Super::PawnClientRestart();
 	InstallMovementContext();
 }
@@ -720,6 +875,7 @@ void AMyFpsCharacter::PawnClientRestart()
 void AMyFpsCharacter::UnPossessed()
 {
 	ResetAdvancedMovementInput();
+	GetFpsCharacterMovement()->ResetForOwnerLifecycle();
 	RemoveMovementContext();
 	ClearCharacterInputBindings();
 	Super::UnPossessed();
@@ -737,7 +893,8 @@ void AMyFpsCharacter::DisableInput(APlayerController* PlayerController)
 void AMyFpsCharacter::SprintStarted()
 {
 	SetTacticalSprint(true);
-	bSprintFromInput = bSprintHeld;
+	bSprintFromInput = GetFpsCharacterMovement()->UsesNetworkMovement()
+		? GetFpsCharacterMovement()->IsHeld(MyFpsMove::Sprint) : bSprintHeld;
 }
 
 void AMyFpsCharacter::SprintReleased() { SetTacticalSprint(false); }
@@ -745,7 +902,8 @@ void AMyFpsCharacter::SprintReleased() { SetTacticalSprint(false); }
 void AMyFpsCharacter::WalkStarted()
 {
 	SetWalking(true);
-	bWalkFromInput = bWalkHeld;
+	bWalkFromInput = GetFpsCharacterMovement()->UsesNetworkMovement()
+		? GetFpsCharacterMovement()->IsHeld(MyFpsMove::Walk) : bWalkHeld;
 }
 
 void AMyFpsCharacter::WalkReleased() { SetWalking(false); }
@@ -753,7 +911,8 @@ void AMyFpsCharacter::WalkReleased() { SetWalking(false); }
 void AMyFpsCharacter::CrouchStarted()
 {
 	SetCrouchHeld(true);
-	bCrouchFromInput = bCrouchHeld;
+	bCrouchFromInput = GetFpsCharacterMovement()->UsesNetworkMovement()
+		? GetFpsCharacterMovement()->IsHeld(MyFpsMove::Ctrl) : bCrouchHeld;
 }
 
 void AMyFpsCharacter::CrouchReleased() { SetCrouchHeld(false); }

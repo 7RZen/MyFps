@@ -59,14 +59,15 @@ protected:
 	int32 MagazineSize = 10;
 
 	/** Number of bullets in the current magazine */
+	UPROPERTY(ReplicatedUsing=OnRep_CombatState)
 	int32 CurrentBullets = 0;
 
 	/** Legacy unlimited shots; manual magazine reload takes priority over this setting. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category="Ammo")
 	bool bInfiniteAmmo = false;
 
 	/** Opt-in finite clips/infinite reserves and alternate rounds. Overrides infinite shots. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo")
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category="Ammo")
 	bool bManualMagazineReload = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo", meta=(ClampMin="0.01", Units="s"))
@@ -76,11 +77,17 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo", meta=(ClampMin="1", Units="cm"))
 	float AlternateExplosionRadius = 150.0f;
 
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, ReplicatedUsing=OnRep_CombatState)
 	EShooterAmmoType AmmoType = EShooterAmmoType::Normal;
 
+	UPROPERTY(ReplicatedUsing=OnRep_CombatState)
 	bool bReloading = false;
+	UPROPERTY(Replicated)
+	float ReloadEndTime = 0.0f;
 	FTimerHandle ReloadTimer;
+	/** Local request bookkeeping only, so focus loss before the reload acknowledgement still cancels it. */
+	bool bReloadRequestPending = false;
+	bool bReloadCancelRequested = false;
 
 	/** Animation montage to play when firing this weapon */
 	UPROPERTY(EditAnywhere, Category="Animation")
@@ -123,6 +130,7 @@ protected:
 
 	/** If true, the weapon is currently firing */
 	bool bIsFiring = false;
+	UPROPERTY(ReplicatedUsing=OnRep_CombatState)
 	bool bIsActive = true;
 
 	/** Timer to handle full auto refiring */
@@ -146,8 +154,27 @@ protected:
 public:
 	/** Constructor */
 	AShooterWeapon();
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void OnRep_Owner() override;
+
+	/** Idempotent attachment/visibility restoration, including late owner/inventory resolution. */
+	void RefreshPresentation();
 
 protected:
+	UFUNCTION()
+	void OnRep_CombatState();
+
+	UFUNCTION(Server, Reliable)
+	void ServerSetFiring(bool bFiring);
+
+	UFUNCTION(Server, Reliable)
+	void ServerAmmoOperation(uint8 Operation);
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastShot();
+
+	/** Bounds alternate-ammo request spam without allowing clients to reset shot cadence. */
+	double LastAmmoToggleTime = -DBL_MAX;
 	/** Gameplay initialization */
 	virtual void BeginPlay() override;
 
@@ -253,7 +280,7 @@ public:
 	float GetReloadRemainingTime() const;
 
 	UFUNCTION(BlueprintCallable, Category="Weapon|Ammo")
-	void SetInfiniteAmmo(bool bEnabled) { bInfiniteAmmo = bEnabled; }
+	void SetInfiniteAmmo(bool bEnabled) { if (HasAuthority()) { bInfiniteAmmo = bEnabled; } }
 
 	UFUNCTION(BlueprintPure, Category="Weapon|Ammo")
 	bool HasInfiniteAmmo() const { return bInfiniteAmmo; }

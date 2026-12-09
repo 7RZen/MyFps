@@ -85,14 +85,13 @@ void UFpsWeaponStatusWidget::RefreshStatus()
 	}
 	bLoggedWeaponError = false;
 	// The real selected class name survives custom loadouts; never label an arbitrary slot as "Pistol".
-	FText Name = Weapon->GetClass()->GetDisplayNameText();
 	FString ClassName = Weapon->GetClass()->GetName();
 	if (ClassName.RemoveFromStart(TEXT("BP_ShooterWeapon_")))
 	{
 		// Remove only the known template's technical wrapper, not a hardcoded slot label.
 		ClassName.RemoveFromEnd(TEXT("_C"));
-		Name = FText::FromString(FName::NameToDisplayString(ClassName, false));
 	}
+	const FText Name = FText::FromString(FName::NameToDisplayString(ClassName, false));
 	const int32 SlotIndex = Character->GetCurrentWeaponSlot();
 	const FText SlotLabel = SlotIndex != INDEX_NONE ? FText::AsNumber(SlotIndex + 1) : LOCTEXT("Unslotted", "--");
 	const FText Mode = Weapon->GetAmmoType() == EShooterAmmoType::Normal

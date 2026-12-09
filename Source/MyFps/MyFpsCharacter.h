@@ -15,6 +15,10 @@ class UInputMappingContext;
 class UEnhancedInputComponent;
 class UEnhancedInputLocalPlayerSubsystem;
 struct FInputActionValue;
+struct FMyFpsNativeJumpState;
+struct FMyFpsMovementTestAccess;
+class UMyFpsCharacterMovementComponent;
+class FMyFpsSavedMove;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
 
@@ -137,9 +141,9 @@ protected:
 	TObjectPtr<UInputAction> MouseLookAction;
 
 public:
-	AMyFpsCharacter();
+	AMyFpsCharacter(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
-	/** Single-player advanced controls. Variants with their own locomotion can opt out. */
+	/** Advanced controls. Variants with their own locomotion can opt out. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement")
 	bool bEnableAdvancedMovement = true;
 
@@ -231,6 +235,10 @@ public:
 	virtual void DisableInput(APlayerController* PlayerController) override;
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 	virtual void OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode = 0) override;
+	virtual void CheckJumpInput(float DeltaTime) override;
+	virtual void OnRep_IsCrouched() override;
+
+	UMyFpsCharacterMovementComponent* GetFpsCharacterMovement() const;
 
 protected:
 	virtual void PreInitializeComponents() override;
@@ -263,6 +271,19 @@ protected:
 	virtual void SetupPlayerInputComponent(UInputComponent* InputComponent) override;
 
 private:
+	friend class UMyFpsCharacterMovementComponent;
+	friend class FMyFpsSavedMove;
+	friend struct FMyFpsMovementTestAccess;
+
+	void ReconcileAdvancedMovementInput();
+	void InitializeAdvancedMovement();
+	FMyFpsNativeJumpState CaptureNetworkJumpState() const;
+	void RestoreNetworkJumpState(const FMyFpsNativeJumpState& State);
+	void SetNetworkJumpForceRemaining(float Value) { JumpForceTimeRemaining = Value; }
+	void RestoreNetworkCapsule(float Radius, float HalfHeight, bool bCrouched);
+	/** Physics eligibility for authoritative simulation/replay; never depends on a local input stack. */
+	bool CanSimulateAdvancedMovement() const;
+	/** Input callback eligibility only. Do not use to accept/replay network movement commands. */
 	bool CanUseAdvancedMovement() const;
 	void UpdateStance();
 	void UpdateMovementSpeed();

@@ -83,6 +83,15 @@ public:
 	bool IsActorCurrentlySeen(AActor* Actor) const;
 
 protected:
+	/** Network target loss reuses the saved StateTree's perception hooks; no parallel behavior system. */
+	void ReacquireVisiblePlayer();
+
+	UFUNCTION()
+	void HandleTargetDamage(float LifePercent);
+
+	UFUNCTION()
+	void HandleTargetEndPlay(AActor* Actor, EEndPlayReason::Type EndPlayReason);
+
 	/** Called when the AI perception component updates a perception on a given actor */
 	UFUNCTION()
 	void OnPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus);

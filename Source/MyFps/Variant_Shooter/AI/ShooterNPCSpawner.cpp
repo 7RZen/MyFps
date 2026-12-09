@@ -34,6 +34,7 @@ AShooterNPCSpawner::AShooterNPCSpawner()
 void AShooterNPCSpawner::BeginPlay()
 {
 	Super::BeginPlay();
+	if (!HasAuthority() || GetNetMode() == NM_Client) { return; }
 
 	// ignore if enemies are disabled at the GameMode level
 	if (AShooterGameMode* GM = Cast<AShooterGameMode>(UGameplayStatics::GetGameMode(GetWorld())))
@@ -62,6 +63,7 @@ void AShooterNPCSpawner::EndPlay(EEndPlayReason::Type EndPlayReason)
 
 void AShooterNPCSpawner::SpawnNPC()
 {
+	if (!HasAuthority() || GetNetMode() == NM_Client) { return; }
 	// ensure the NPC class is valid
 	if (IsValid(NPCClass))
 	{

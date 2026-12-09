@@ -11,6 +11,7 @@
 #include "ShooterBulletCounterUI.h"
 #include "MyFps.h"
 #include "Widgets/Input/SVirtualJoystick.h"
+#include "MyFpsNetworkGameMode.h"
 
 void AShooterPlayerController::BeginPlay()
 {
@@ -100,6 +101,7 @@ void AShooterPlayerController::OnPossess(APawn* InPawn)
 
 void AShooterPlayerController::OnPawnDestroyed(AActor* DestroyedActor)
 {
+	if (!HasAuthority() || GetWorld()->GetAuthGameMode<AMyFpsNetworkGameMode>()) { return; }
 	// reset the bullet counter HUD
 	if (IsValid(BulletCounterUI))
 	{

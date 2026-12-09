@@ -14,6 +14,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "Navigation/PathFollowingComponent.h"
 #include "AI/Navigation/PathFollowingAgentInterface.h"
+#include "ShooterCharacter.h"
 
 AShooterAIController::AShooterAIController()
 {
@@ -32,6 +33,7 @@ AShooterAIController::AShooterAIController()
 void AShooterAIController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
+	if (!HasAuthority()) { return; }
 
 	RestoreTemplatePerception();
 	if (UsesStrictPostOfficePerception())
@@ -159,15 +161,34 @@ void AShooterAIController::OnPawnDeath()
 
 void AShooterAIController::SetCurrentTarget(AActor* Target)
 {
+	if (!HasAuthority()) { return; }
 	if (UsesStrictPostOfficePerception() && !IsActorCurrentlySeen(Target))
 	{
 		return;
 	}
+	if (TargetEnemy.Get() == Target) { return; }
+	ClearCurrentTarget();
 	TargetEnemy = Target;
+	if (GetNetMode() != NM_Standalone && IsValid(Target))
+	{
+		Target->OnEndPlay.AddUniqueDynamic(this, &AShooterAIController::HandleTargetEndPlay);
+		if (AShooterCharacter* TargetCharacter = Cast<AShooterCharacter>(Target))
+		{
+			TargetCharacter->OnDamaged.AddUniqueDynamic(this, &AShooterAIController::HandleTargetDamage);
+		}
+	}
 }
 
 void AShooterAIController::ClearCurrentTarget()
 {
+	if (AActor* Previous = TargetEnemy.Get())
+	{
+		Previous->OnEndPlay.RemoveDynamic(this, &AShooterAIController::HandleTargetEndPlay);
+		if (AShooterCharacter* PreviousCharacter = Cast<AShooterCharacter>(Previous))
+		{
+			PreviousCharacter->OnDamaged.RemoveDynamic(this, &AShooterAIController::HandleTargetDamage);
+		}
+	}
 	TargetEnemy.Reset();
 	if (UsesStrictPostOfficePerception())
 	{
@@ -179,6 +200,51 @@ void AShooterAIController::ClearCurrentTarget()
 	}
 }
 
+void AShooterAIController::HandleTargetDamage(float LifePercent)
+{
+	if (LifePercent <= 0.0f) { ReacquireVisiblePlayer(); }
+}
+
+void AShooterAIController::HandleTargetEndPlay(AActor* Actor, EEndPlayReason::Type EndPlayReason)
+{
+	if (GetWorld() && !GetWorld()->bIsTearingDown) { ReacquireVisiblePlayer(); }
+}
+
+void AShooterAIController::ReacquireVisiblePlayer()
+{
+	if (!HasAuthority() || GetNetMode() == NM_Standalone || !IsValid(GetPawn())) { return; }
+	AActor* LostTarget = TargetEnemy.Get();
+	ClearCurrentTarget();
+	OnShooterPerceptionForgotten.ExecuteIfBound(LostTarget);
+	if (IsActorBeingDestroyed() || !IsValid(GetPawn())) { return; }
+
+	TArray<AActor*> Perceived;
+	AIPerception->GetCurrentlyPerceivedActors(UAISense_Sight::StaticClass(), Perceived);
+	AShooterCharacter* Closest = nullptr;
+	double ClosestDistance = TNumericLimits<double>::Max();
+	for (AActor* Actor : Perceived)
+	{
+		AShooterCharacter* Player = Cast<AShooterCharacter>(Actor);
+		if (!IsValid(Player) || Player->IsActorBeingDestroyed() || !Player->IsPlayerControlled()
+			|| Player->IsDead() || !Player->ActorHasTag(PostOfficePerception::PlayerTag)) { continue; }
+		const double Distance = FVector::DistSquared(GetPawn()->GetActorLocation(), Player->GetActorLocation());
+		if (Distance < ClosestDistance) { Closest = Player; ClosestDistance = Distance; }
+	}
+	FActorPerceptionBlueprintInfo Info;
+	if (Closest && AIPerception->GetActorsPerception(Closest, Info))
+	{
+		for (const FAIStimulus& Stimulus : Info.LastSensedStimuli)
+		{
+			if (Stimulus.Type == UAISense::GetSenseID<UAISense_Sight>()
+				&& Stimulus.WasSuccessfullySensed() && !Stimulus.IsExpired())
+			{
+				OnPerceptionUpdated(Closest, Stimulus);
+				break;
+			}
+		}
+	}
+}
+
 AActor* AShooterAIController::GetCurrentTarget() const
 {
 	AActor* Target = TargetEnemy.Get();
@@ -187,6 +253,7 @@ AActor* AShooterAIController::GetCurrentTarget() const
 
 bool AShooterAIController::IsActorCurrentlySeen(AActor* Actor) const
 {
+	if (const AShooterCharacter* TargetCharacter = Cast<AShooterCharacter>(Actor); TargetCharacter && TargetCharacter->IsDead()) { return false; }
 	const APawn* Player = Cast<APawn>(Actor);
 	if (!bPostOfficeSightConfigured || !IsValid(Player) || !Player->IsPlayerControlled()
 		|| !Player->ActorHasTag(PostOfficePerception::PlayerTag))
@@ -198,7 +265,7 @@ bool AShooterAIController::IsActorCurrentlySeen(AActor* Actor) const
 
 void AShooterAIController::OnPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus)
 {
-	if (!IsValid(Actor)) { return; }
+	if (!HasAuthority() || !IsValid(Actor)) { return; }
 	if (UsesStrictPostOfficePerception())
 	{
 		if (Stimulus.Type != UAISense::GetSenseID<UAISense_Sight>()

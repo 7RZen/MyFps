@@ -41,6 +41,7 @@ class MYFPS_API AArmedFpsCharacter : public AShooterCharacter
 
 public:
 	AArmedFpsCharacter();
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	/** Fixed slot order: 0 pistol, 1 rifle, 2 grenade launcher (keys 1/2/3). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapons|Loadout", meta=(EditFixedSize))
@@ -147,6 +148,18 @@ protected:
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 
 private:
+	UFUNCTION(Server, Reliable)
+	void ServerSelectWeaponSlot(int32 Slot);
+
+	UFUNCTION(Server, Reliable)
+	void ServerSetHolstered(bool bHolstered);
+
+	UFUNCTION()
+	void OnRep_Holstered();
+
+	UFUNCTION()
+	void OnRep_StartingWeapons();
+
 	bool CanUseWeaponInput() const;
 	void CreateWeaponInput();
 	void InstallWeaponContext();
@@ -190,7 +203,7 @@ private:
 	UFUNCTION()
 	void WeaponMappingRemoved(const UInputMappingContext* MappingContext);
 
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, ReplicatedUsing=OnRep_StartingWeapons)
 	TArray<TObjectPtr<AShooterWeapon>> StartingWeapons;
 
 	UPROPERTY(Transient)
@@ -234,6 +247,7 @@ private:
 	bool bAimFromInput = false;
 	bool bRequireAimRelease = false;
 	bool bSwitchingWeapon = false;
+	UPROPERTY(ReplicatedUsing=OnRep_Holstered)
 	bool bWeaponHolstered = false;
 	TWeakObjectPtr<AShooterWeapon> ReloadGestureWeapon;
 	FTimerHandle ReloadGestureTimer;

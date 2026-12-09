@@ -14,9 +14,14 @@
 #include "TimerManager.h"
 #include "ShooterGameMode.h"
 #include "MyFps.h"
+#include "Net/UnrealNetwork.h"
+#include "MyFpsNetworkGameMode.h"
+#include "GameFramework/Controller.h"
 
 AShooterCharacter::AShooterCharacter()
 {
+	bReplicates = true;
+	SetReplicateMovement(true);
 	// create the noise emitter component
 	PawnNoiseEmitter = CreateDefaultSubobject<UPawnNoiseEmitterComponent>(TEXT("Pawn Noise Emitter"));
 
@@ -27,12 +32,61 @@ AShooterCharacter::AShooterCharacter()
 void AShooterCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	if (HasAuthority() && GetNetMode() != NM_Standalone)
+	{
+		SetReplicates(true);
+		SetReplicateMovement(true);
+	}
+	if (GetNetMode() == NM_DedicatedServer)
+	{
+		// Authoritative camera/muzzle sockets must not depend on being rendered.
+		GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+		GetFirstPersonMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	}
 
 	// reset HP to max
-	CurrentHP = MaxHP;
+	if (HasAuthority()) { CurrentHP = MaxHP; }
 
 	// update the HUD
-	OnDamaged.Broadcast(1.0f);
+	OnRep_Health();
+}
+
+void AShooterCharacter::PossessedBy(AController* NewController)
+{
+	if (HasAuthority() && GetNetMode() != NM_Standalone && NewController && NewController->IsPlayerController())
+	{
+		Tags.AddUnique(PlayerTag); // Before controller possession delegates/objective tag-ownership snapshots.
+	}
+	Super::PossessedBy(NewController);
+}
+
+void AShooterCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AShooterCharacter, CurrentHP);
+	DOREPLIFETIME(AShooterCharacter, bDead);
+	DOREPLIFETIME(AShooterCharacter, CurrentWeapon);
+	DOREPLIFETIME_CONDITION(AShooterCharacter, OwnedWeapons, COND_OwnerOnly);
+}
+
+bool AShooterCharacter::IsEquippedWeapon(const AShooterWeapon* Weapon) const
+{
+	return !IsDead() && Controller && CurrentWeapon == Weapon && OwnedWeapons.Contains(Weapon);
+}
+
+void AShooterCharacter::OnRep_Inventory()
+{
+	for (AShooterWeapon* Weapon : OwnedWeapons)
+	{
+		if (IsValid(Weapon)) { Weapon->RefreshPresentation(); }
+	}
+	if (IsValid(CurrentWeapon)) { CurrentWeapon->RefreshPresentation(); }
+}
+
+void AShooterCharacter::OnRep_Health()
+{
+	if (bDead) { ApplyDeathPresentation(); }
+	OnDamaged.Broadcast(MaxHP > 0.0f ? FMath::Clamp(CurrentHP / MaxHP, 0.0f, 1.0f) : 0.0f);
 }
 
 void AShooterCharacter::EndPlay(EEndPlayReason::Type EndPlayReason)
@@ -47,7 +101,7 @@ void AShooterCharacter::EndPlay(EEndPlayReason::Type EndPlayReason)
 		if (IsValid(Weapon))
 		{
 			Weapon->DeactivateWeapon();
-			Weapon->Destroy();
+			if (HasAuthority()) { Weapon->Destroy(); }
 		}
 	}
 	CurrentWeapon = nullptr;
@@ -85,13 +139,13 @@ float AShooterCharacter::TakeDamage(float Damage, const struct FDamageEvent& Dam
                                     AActor* DamageCauser)
 {
 	// ignore if already dead
-	if (CurrentHP <= 0.0f)
+	if (!HasAuthority() || GetNetMode() == NM_Client || IsDead() || !FMath::IsFinite(Damage) || Damage <= 0.0f)
 	{
 		return 0.0f;
 	}
 
 	// Reduce HP
-	CurrentHP -= Damage;
+	CurrentHP = FMath::Max(0.0f, CurrentHP - Damage);
 
 	// Have we depleted HP?
 	if (CurrentHP <= 0.0f)
@@ -161,6 +215,11 @@ void AShooterCharacter::DoStopFiring()
 
 void AShooterCharacter::DoSwitchWeapon()
 {
+	if (!HasAuthority())
+	{
+		if (IsLocallyControlled()) { ServerSwitchWeapon(); }
+		return;
+	}
 	OwnedWeapons.RemoveAll([](const TObjectPtr<AShooterWeapon>& Weapon) { return !IsValid(Weapon); });
 	// ensure we have at least two weapons two switch between
 	if (OwnedWeapons.Num() > 1 && !IsDead())
@@ -192,6 +251,11 @@ void AShooterCharacter::DoSwitchWeapon()
 		// activate the new weapon
 		CurrentWeapon->ActivateWeapon(PlayerTag);
 	}
+}
+
+void AShooterCharacter::ServerSwitchWeapon_Implementation()
+{
+	DoSwitchWeapon();
 }
 
 void AShooterCharacter::AttachWeaponMeshes(AShooterWeapon* Weapon)
@@ -228,7 +292,8 @@ FVector AShooterCharacter::GetWeaponTargetLocation()
 	FHitResult OutHit;
 
 	const FVector Start = GetFirstPersonCameraComponent()->GetComponentLocation();
-	const FVector End = Start + (GetFirstPersonCameraComponent()->GetForwardVector() * MaxAimDistance);
+	const FVector End = Start + ((GetNetMode() != NM_Standalone ? GetBaseAimRotation().Vector()
+		: GetFirstPersonCameraComponent()->GetForwardVector()) * MaxAimDistance);
 
 	FCollisionQueryParams QueryParams;
 	QueryParams.AddIgnoredActor(this);
@@ -241,6 +306,7 @@ FVector AShooterCharacter::GetWeaponTargetLocation()
 
 void AShooterCharacter::AddWeaponClass(const TSubclassOf<AShooterWeapon>& WeaponClass)
 {
+	if (!HasAuthority() || GetNetMode() == NM_Client || bDead) { return; }
 	if (!WeaponClass || !GetWorld())
 	{
 		UE_LOG(LogMyFps, Error, TEXT("%s: cannot add a null weapon class or spawn without a world."), *GetName());
@@ -321,6 +387,8 @@ AShooterWeapon* AShooterCharacter::FindWeaponOfType(TSubclassOf<AShooterWeapon> 
 
 void AShooterCharacter::Die()
 {
+	if (!HasAuthority() || bDead) { return; }
+	bDead = true;
 	// deactivate the weapon
 	if (IsValid(CurrentWeapon))
 	{
@@ -333,8 +401,20 @@ void AShooterCharacter::Die()
 		GM->IncrementTeamScore(TeamByte);
 	}
 
+	ApplyDeathPresentation();
+	ForceNetUpdate();
+
+	// Only the authoritative pawn owns the death delay. Network GameMode owns replacement.
+	GetWorld()->GetTimerManager().SetTimer(RespawnTimer, this, &AShooterCharacter::OnRespawn,
+		FMath::Max(RespawnTime, 0.01f), false);
+}
+
+void AShooterCharacter::ApplyDeathPresentation()
+{
+	if (bDeathPresented) { return; }
+	bDeathPresented = true;
 	// grant the death tag to the character
-	Tags.Add(DeathTag);
+	Tags.AddUnique(DeathTag);
 
 	// stop character movement
 	GetCharacterMovement()->StopMovementImmediately();
@@ -352,12 +432,16 @@ void AShooterCharacter::Die()
 	// call the BP handler
 	BP_OnDeath();
 
-	// schedule character respawn
-	GetWorld()->GetTimerManager().SetTimer(RespawnTimer, this, &AShooterCharacter::OnRespawn, RespawnTime, false);
 }
 
 void AShooterCharacter::OnRespawn()
 {
+	if (!HasAuthority()) { return; }
+	if (AMyFpsNetworkGameMode* GM = GetWorld()->GetAuthGameMode<AMyFpsNetworkGameMode>())
+	{
+		GM->RespawnPlayer(this);
+		return;
+	}
 	// destroy the character to force the PC to respawn
 	Destroy();
 }
@@ -365,7 +449,7 @@ void AShooterCharacter::OnRespawn()
 bool AShooterCharacter::IsDead() const
 {
 	// the character is dead if their current HP drops to zero
-	return CurrentHP <= 0.0f;
+	return bDead || CurrentHP <= 0.0f;
 }
 
 void AShooterCharacter::SetTeam(uint8 Team)

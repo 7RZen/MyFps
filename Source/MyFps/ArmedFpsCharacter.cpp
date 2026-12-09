@@ -17,6 +17,7 @@
 #include "Misc/CoreDelegates.h"
 #include "TimerManager.h"
 #include "Variant_Shooter/UI/FpsWeaponStatusWidget.h"
+#include "Net/UnrealNetwork.h"
 
 AArmedFpsCharacter::AArmedFpsCharacter()
 {
@@ -62,7 +63,7 @@ void AArmedFpsCharacter::BeginPlay()
 		FirstPersonWeaponSocket = TEXT("Weapon");
 	}
 	Super::BeginPlay();
-	StartingWeapons.SetNum(3);
+	if (HasAuthority()) { StartingWeapons.SetNum(3); }
 	if (!bLoadoutInitialized)
 	{
 		bLoadoutInitialized = true;
@@ -86,29 +87,61 @@ void AArmedFpsCharacter::BeginPlay()
 				StartingWeaponClasses[Slot] = LoadClass<AShooterWeapon>(nullptr, DefaultWeaponPaths[Slot]);
 			}
 		}
-		for (int32 Slot = 0; Slot < 3; ++Slot)
+		if (HasAuthority())
 		{
-			if (!StartingWeaponClasses.IsValidIndex(Slot) || !StartingWeaponClasses[Slot])
+			for (int32 Slot = 0; Slot < 3; ++Slot)
 			{
-				UE_LOG(LogMyFps, Error, TEXT("%s: missing starting weapon in slot %d."), *GetName(), Slot);
-				continue;
+				if (!StartingWeaponClasses.IsValidIndex(Slot) || !StartingWeaponClasses[Slot])
+				{
+					UE_LOG(LogMyFps, Error, TEXT("%s: missing starting weapon in slot %d."), *GetName(), Slot);
+					continue;
+				}
+				AddWeaponClass(StartingWeaponClasses[Slot]);
 			}
-			AddWeaponClass(StartingWeaponClasses[Slot]);
-		}
-		if (!SelectWeaponSlot(0))
-		{
-			// Never silently select a different default when the pistol failed.
-			if (IsValid(CurrentWeapon)) { CurrentWeapon->DeactivateWeapon(); }
-			CurrentWeapon = nullptr;
-			UE_LOG(LogMyFps, Error, TEXT("%s: default pistol could not be equipped."), *GetName());
+			if (!SelectWeaponSlot(0))
+			{
+				// Never silently select a different default when the pistol failed.
+				if (IsValid(CurrentWeapon)) { CurrentWeapon->DeactivateWeapon(); }
+				CurrentWeapon = nullptr;
+				UE_LOG(LogMyFps, Error, TEXT("%s: default pistol could not be equipped."), *GetName());
+			}
 		}
 	}
+	if (!HasAuthority()) { OnRep_Inventory(); } // Owner/weapon channels may have resolved before pawn BeginPlay.
 	OnCharacterMovementUpdated.AddUniqueDynamic(this, &AArmedFpsCharacter::ReconcileWeaponInput);
 	WeaponDeactivationHandle = FCoreDelegates::ApplicationWillDeactivateDelegate.AddUObject(
 		this, &AArmedFpsCharacter::ResetLocalInput);
 	WeaponBackgroundHandle = FCoreDelegates::ApplicationWillEnterBackgroundDelegate.AddUObject(
 		this, &AArmedFpsCharacter::ResetLocalInput);
 	CreateWeaponStatusWidget();
+}
+
+void AArmedFpsCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(AArmedFpsCharacter, StartingWeapons, COND_OwnerOnly);
+	DOREPLIFETIME(AArmedFpsCharacter, bWeaponHolstered);
+}
+
+void AArmedFpsCharacter::OnRep_StartingWeapons()
+{
+	OnRep_Inventory();
+	CreateWeaponStatusWidget();
+}
+
+void AArmedFpsCharacter::OnRep_Holstered()
+{
+	if (bWeaponHolstered && IsLocallyControlled()) { ResetWeaponInput(); }
+}
+
+void AArmedFpsCharacter::ServerSelectWeaponSlot_Implementation(int32 Slot)
+{
+	if (Slot >= 0 && Slot < 3 && !IsDead()) { SelectWeaponSlot(Slot); }
+}
+
+void AArmedFpsCharacter::ServerSetHolstered_Implementation(bool bHolstered)
+{
+	if (!IsDead()) { SetWeaponHolstered(bHolstered); }
 }
 
 void AArmedFpsCharacter::EndPlay(EEndPlayReason::Type EndPlayReason)
@@ -126,6 +159,7 @@ void AArmedFpsCharacter::EndPlay(EEndPlayReason::Type EndPlayReason)
 
 void AArmedFpsCharacter::AddWeaponClass(const TSubclassOf<AShooterWeapon>& WeaponClass)
 {
+	if (!HasAuthority()) { return; }
 	Super::AddWeaponClass(WeaponClass); // Only the template spawns and owns weapons.
 	if (AShooterWeapon* Weapon = FindWeaponOfType(WeaponClass))
 	{
@@ -154,6 +188,16 @@ int32 AArmedFpsCharacter::GetCurrentWeaponSlot() const
 
 bool AArmedFpsCharacter::SelectWeaponSlot(int32 Slot)
 {
+	if (!HasAuthority())
+	{
+		if (IsLocallyControlled() && Slot >= 0 && Slot < 3 && !IsDead())
+		{
+			ResetFireInput();
+			ResetReloadInput();
+			ServerSelectWeaponSlot(Slot);
+		}
+		return false;
+	}
 	AShooterWeapon* Weapon = GetWeaponInSlot(Slot);
 	if (!Weapon || IsDead() || (bWeaponHolstered && !CanUseWeaponInput()))
 	{
@@ -178,6 +222,11 @@ bool AArmedFpsCharacter::SelectWeaponSlot(int32 Slot)
 
 void AArmedFpsCharacter::SetWeaponHolstered(bool bHolstered)
 {
+	if (!HasAuthority())
+	{
+		if (IsLocallyControlled() && !IsDead()) { ResetWeaponInput(); ServerSetHolstered(bHolstered); }
+		return;
+	}
 	if (!IsValid(CurrentWeapon) || (!bHolstered && !CanUseWeaponInput())) { return; }
 	if (bWeaponHolstered == bHolstered && CurrentWeapon->IsWeaponActive() != bHolstered) { return; }
 	// Sample physical buttons again at draw: they may have been pressed while hidden.
@@ -194,6 +243,16 @@ void AArmedFpsCharacter::ToggleWeaponHolstered()
 
 void AArmedFpsCharacter::DoSwitchWeapon()
 {
+	if (!HasAuthority())
+	{
+		// Selection is asynchronous: do not interpret "request pending" as "missing slot" and send three RPCs.
+		for (int32 Offset = 1; Offset <= 3; ++Offset)
+		{
+			const int32 Slot = (GetCurrentWeaponSlot() + Offset) % 3;
+			if (GetWeaponInSlot(Slot)) { SelectWeaponSlot(Slot); return; }
+		}
+		return;
+	}
 	for (int32 Offset = 1; Offset <= 3; ++Offset)
 	{
 		if (SelectWeaponSlot((GetCurrentWeaponSlot() + Offset) % 3)) { return; }
@@ -247,14 +306,14 @@ void AArmedFpsCharacter::OnWeaponActivated(AShooterWeapon* Weapon)
 	{
 		// An external activation of an owned weapon is also an explicit selection.
 		// Do not reactivate from either notification; that would recurse.
-		if (Weapon != CurrentWeapon && OwnedWeapons.Contains(Weapon))
+		if (HasAuthority() && Weapon != CurrentWeapon && OwnedWeapons.Contains(Weapon))
 		{
 			ResetWeaponInput();
 			TGuardValue<bool> SwitchingGuard(bSwitchingWeapon, true);
 			if (IsValid(CurrentWeapon)) { CurrentWeapon->DeactivateWeapon(); }
 			CurrentWeapon = Weapon;
 		}
-		if (Weapon == CurrentWeapon)
+		if (HasAuthority() && Weapon == CurrentWeapon)
 		{
 			if (bWeaponHolstered) { ResetWeaponInput(); }
 			bWeaponHolstered = false;
@@ -282,7 +341,7 @@ void AArmedFpsCharacter::OnWeaponActivated(AShooterWeapon* Weapon)
 
 void AArmedFpsCharacter::OnWeaponDeactivated(AShooterWeapon* Weapon)
 {
-	if (Weapon == CurrentWeapon && !bSwitchingWeapon)
+	if (HasAuthority() && Weapon == CurrentWeapon && !bSwitchingWeapon)
 	{
 		bWeaponHolstered = true;
 		ResetWeaponInput();
@@ -336,6 +395,11 @@ bool AArmedFpsCharacter::GetAimHandTarget(FTransform& OutHand, FVector& OutElbow
 
 bool AArmedFpsCharacter::CanUseWeaponInput() const
 {
+	if (HasAuthority() && GetNetMode() != NM_Standalone && !IsLocallyControlled())
+	{
+		return Controller && !IsDead() && GetCharacterMovement()->IsActive()
+			&& GetCharacterMovement()->MovementMode != MOVE_None;
+	}
 	return Controller && InputEnabled() && !IsDead() && !IsMoveInputIgnored()
 		&& GetCharacterMovement()->IsActive()
 		&& GetCharacterMovement()->MovementMode != MOVE_None;
@@ -378,6 +442,7 @@ bool AArmedFpsCharacter::WasReloadInputFlushed() const
 
 void AArmedFpsCharacter::ValidateWeaponAmmoInput()
 {
+	if (!IsLocallyControlled() && GetNetMode() != NM_Standalone) { return; }
 	if (!CanUseWeaponInput() || !WeaponInputSubsystem.IsValid()
 		|| !WeaponInputSubsystem->HasMappingContext(WeaponInputContext) || WasReloadInputFlushed())
 	{
@@ -489,6 +554,7 @@ void AArmedFpsCharacter::SelectLauncher() { if (CanUseWeaponInput()) { SelectWea
 
 void AArmedFpsCharacter::ReconcileWeaponInput(float DeltaSeconds, FVector OldLocation, FVector OldVelocity)
 {
+	if (!IsLocallyControlled() && GetNetMode() != NM_Standalone) { return; }
 	ReconcileWristComputer();
 	if (!CanUseWeaponInput())
 	{
@@ -682,6 +748,7 @@ void AArmedFpsCharacter::PawnClientRestart()
 {
 	ResetLocalInput();
 	Super::PawnClientRestart();
+	if (!HasAuthority()) { OnRep_Inventory(); }
 	InstallWeaponContext();
 	CreateWeaponStatusWidget();
 }

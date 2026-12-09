@@ -11,6 +11,8 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
+#include "Net/UnrealNetwork.h"
+#include "GameFramework/PlayerState.h"
 
 #define LOCTEXT_NAMESPACE "PostOfficeObjective"
 
@@ -44,7 +46,23 @@ void UPostOfficeObjectiveWidget::SetStatusText(const FText& Text)
 APostOfficeObjective::APostOfficeObjective()
 {
 	PrimaryActorTick.bCanEverTick = false;
+	bReplicates = true;
+	bAlwaysRelevant = true;
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("ObjectiveRoot"));
+}
+
+void APostOfficeObjective::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(APostOfficeObjective, RemainingGuards);
+	DOREPLIFETIME(APostOfficeObjective, Status);
+	DOREPLIFETIME(APostOfficeObjective, PlayerRoster);
+	DOREPLIFETIME(APostOfficeObjective, LivingPlayers);
+}
+
+void APostOfficeObjective::OnRep_Status()
+{
+	PublishStatus();
 }
 
 void APostOfficeObjective::PostInitializeComponents()
@@ -56,13 +74,16 @@ void APostOfficeObjective::PostInitializeComponents()
 	// Possession supplies the tag synchronously, before normal AI perception ticks.
 	ActorSpawnedHandle = GetWorld()->AddOnActorSpawnedHandler(
 		FOnActorSpawned::FDelegate::CreateUObject(this, &APostOfficeObjective::HandleActorSpawned));
-	BindPlayerController(GetWorld()->GetFirstPlayerController());
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		BindPlayerController(It->Get());
+	}
 }
 
 void APostOfficeObjective::BeginPlay()
 {
 	Super::BeginPlay();
-	InitializeGuardRoster();
+	if (HasAuthority()) { InitializeGuardRoster(); }
 	if (bPlayerDefeatedBeforeBeginPlay) { MarkPlayerDefeated(); }
 	RequestWidgetAttachment();
 }
@@ -74,6 +95,7 @@ bool APostOfficeObjective::CanHandleGameplayEvent() const
 
 void APostOfficeObjective::InitializeGuardRoster()
 {
+	if (!HasAuthority()) { return; }
 	bool bInvalidRoster = false;
 	for (AActor* Actor : GetLevel()->Actors)
 	{
@@ -114,7 +136,7 @@ void APostOfficeObjective::UnbindGuard(AShooterNPC* Guard)
 
 void APostOfficeObjective::HandleGuardDeath()
 {
-	if (!CanHandleGameplayEvent()) { return; }
+	if (!HasAuthority() || !CanHandleGameplayEvent()) { return; }
 	bool bChanged = false;
 	// OnPawnDeath has no sender. Reconcile only the fixed roster, never all NPCs
 	// and never blindly decrement. Duplicate broadcasts therefore do nothing.
@@ -150,6 +172,7 @@ void APostOfficeObjective::HandleGuardDeath()
 
 void APostOfficeObjective::HandleGuardEndPlay(AActor* Actor, EEndPlayReason::Type EndPlayReason)
 {
+	if (!HasAuthority()) { return; }
 	AShooterNPC* Guard = Cast<AShooterNPC>(Actor);
 	if (!LivingGuardRoster.Remove(Guard)) { return; }
 	UnbindGuard(Guard);
@@ -181,6 +204,15 @@ void APostOfficeObjective::HandleActorSpawned(AActor* Actor)
 void APostOfficeObjective::BindPlayerController(APlayerController* Controller)
 {
 	if (!IsValid(Controller) || Controller->IsActorBeingDestroyed() || Controller->GetWorld() != GetWorld()) { return; }
+	if (GetNetMode() != NM_Standalone)
+	{
+		if (!HasAuthority()) { return; } // Clients display replicated state, never construct gameplay rosters.
+		NetworkControllers.Add(Controller);
+		Controller->OnPossessedPawnChanged.AddUniqueDynamic(this, &APostOfficeObjective::HandlePossessedPawnChanged);
+		Controller->OnEndPlay.AddUniqueDynamic(this, &APostOfficeObjective::HandleNetworkControllerEndPlay);
+		ReconcileNetworkPlayers();
+		return;
+	}
 	if (BoundPlayerController.Get() != Controller)
 	{
 		if (APlayerController* Previous = BoundPlayerController.Get())
@@ -193,6 +225,70 @@ void APostOfficeObjective::BindPlayerController(APlayerController* Controller)
 		Controller->OnPossessedPawnChanged.AddUniqueDynamic(this, &APostOfficeObjective::HandlePossessedPawnChanged);
 	}
 	RegisterPlayerPawn(Controller->GetPawn());
+}
+
+void APostOfficeObjective::RemoveNetworkPawn(APawn* Pawn)
+{
+	const bool* AddedTag = NetworkPawns.Find(Pawn);
+	if (!AddedTag) { return; }
+	if (Pawn)
+	{
+		Pawn->OnEndPlay.RemoveDynamic(this, &APostOfficeObjective::HandlePlayerEndPlay);
+		if (AShooterCharacter* Character = Cast<AShooterCharacter>(Pawn))
+		{
+			Character->OnDamaged.RemoveDynamic(this, &APostOfficeObjective::HandlePlayerDamage);
+		}
+		if (*AddedTag) { Pawn->Tags.Remove(PostOfficeObjective::PlayerTag); }
+	}
+	NetworkPawns.Remove(Pawn);
+}
+
+void APostOfficeObjective::ReconcileNetworkPlayers()
+{
+	if (!HasAuthority() || bEndingPlay) { return; }
+	TSet<TWeakObjectPtr<APawn>> PossessedPawns;
+	PlayerRoster.Reset();
+	LivingPlayers = 0;
+	for (auto It = NetworkControllers.CreateIterator(); It; ++It)
+	{
+		APlayerController* PC = It->Get();
+		if (!IsValid(PC) || PC->IsActorBeingDestroyed()) { It.RemoveCurrent(); continue; }
+		if (APlayerState* State = PC->GetPlayerState<APlayerState>()) { PlayerRoster.AddUnique(State); }
+		APawn* Pawn = PC->GetPawn();
+		if (!IsValid(Pawn) || Pawn->IsActorBeingDestroyed()) { continue; }
+		PossessedPawns.Add(Pawn);
+		if (!NetworkPawns.Contains(Pawn))
+		{
+			NetworkPawns.Add(Pawn, !Pawn->ActorHasTag(PostOfficeObjective::PlayerTag));
+			Pawn->Tags.AddUnique(PostOfficeObjective::PlayerTag);
+			Pawn->OnEndPlay.AddUniqueDynamic(this, &APostOfficeObjective::HandlePlayerEndPlay);
+			if (AShooterCharacter* Character = Cast<AShooterCharacter>(Pawn))
+			{
+				Character->OnDamaged.AddUniqueDynamic(this, &APostOfficeObjective::HandlePlayerDamage);
+			}
+		}
+		const AShooterCharacter* Character = Cast<AShooterCharacter>(Pawn);
+		if (!Character || !Character->HasActorBegunPlay() || !Character->IsDead()) { ++LivingPlayers; }
+	}
+	TArray<TWeakObjectPtr<APawn>> PreviousPawns;
+	NetworkPawns.GetKeys(PreviousPawns);
+	for (const TWeakObjectPtr<APawn>& Pawn : PreviousPawns)
+	{
+		if (!Pawn.IsValid()) { NetworkPawns.Remove(Pawn); }
+		else if (!PossessedPawns.Contains(Pawn)) { RemoveNetworkPawn(Pawn.Get()); }
+	}
+	ForceNetUpdate();
+}
+
+void APostOfficeObjective::HandleNetworkControllerEndPlay(AActor* Actor, EEndPlayReason::Type EndPlayReason)
+{
+	if (APlayerController* PC = Cast<APlayerController>(Actor))
+	{
+		PC->OnPossessedPawnChanged.RemoveDynamic(this, &APostOfficeObjective::HandlePossessedPawnChanged);
+		PC->OnEndPlay.RemoveDynamic(this, &APostOfficeObjective::HandleNetworkControllerEndPlay);
+		NetworkControllers.Remove(PC);
+	}
+	ReconcileNetworkPlayers();
 }
 
 void APostOfficeObjective::RegisterPlayerPawn(APawn* Pawn)
@@ -229,6 +325,7 @@ void APostOfficeObjective::UnregisterPlayerPawn()
 void APostOfficeObjective::HandlePossessedPawnChanged(APawn* OldPawn, APawn* NewPawn)
 {
 	if (!CanHandleGameplayEvent()) { return; }
+	if (GetNetMode() != NM_Standalone) { ReconcileNetworkPlayers(); return; }
 	if (OldPawn != NewPawn)
 	{
 		const AShooterCharacter* OldCharacter = Cast<AShooterCharacter>(OldPawn);
@@ -245,6 +342,7 @@ void APostOfficeObjective::HandlePossessedPawnChanged(APawn* OldPawn, APawn* New
 
 void APostOfficeObjective::HandlePlayerDamage(float LifePercent)
 {
+	if (GetNetMode() != NM_Standalone) { ReconcileNetworkPlayers(); return; }
 	if (!CanHandleGameplayEvent() || LifePercent > 0.0f) { return; }
 	const AShooterCharacter* Character = Cast<AShooterCharacter>(RegisteredPlayerPawn.Get());
 	if (Character && Character->HasActorBegunPlay() && Character->IsDead())
@@ -255,12 +353,19 @@ void APostOfficeObjective::HandlePlayerDamage(float LifePercent)
 
 void APostOfficeObjective::HandlePlayerEndPlay(AActor* Actor, EEndPlayReason::Type EndPlayReason)
 {
+	if (GetNetMode() != NM_Standalone)
+	{
+		RemoveNetworkPawn(Cast<APawn>(Actor));
+		ReconcileNetworkPlayers();
+		return;
+	}
 	if (CanHandleGameplayEvent() && EndPlayReason == EEndPlayReason::Destroyed) { MarkPlayerDefeated(); }
 	UnregisterPlayerPawn();
 }
 
 void APostOfficeObjective::MarkPlayerDefeated()
 {
+	if (!HasAuthority() || GetNetMode() != NM_Standalone) { return; }
 	if (!CanHandleGameplayEvent() || Status == EPostOfficeObjectiveStatus::Secured) { return; }
 	if (Status == EPostOfficeObjectiveStatus::Initializing)
 	{
@@ -297,6 +402,7 @@ FText APostOfficeObjective::GetStatusText() const
 
 void APostOfficeObjective::PublishStatus()
 {
+	if (HasAuthority()) { ForceNetUpdate(); }
 	if (ObjectiveWidget) { ObjectiveWidget->SetStatusText(GetStatusText()); }
 }
 
@@ -380,6 +486,22 @@ void APostOfficeObjective::EndPlay(EEndPlayReason::Type EndPlayReason)
 	}
 	BoundPlayerController.Reset();
 	UnregisterPlayerPawn();
+	for (const TWeakObjectPtr<APlayerController>& WeakController : NetworkControllers)
+	{
+		if (APlayerController* PC = WeakController.Get())
+		{
+			PC->OnPossessedPawnChanged.RemoveDynamic(this, &APostOfficeObjective::HandlePossessedPawnChanged);
+			PC->OnEndPlay.RemoveDynamic(this, &APostOfficeObjective::HandleNetworkControllerEndPlay);
+		}
+	}
+	NetworkControllers.Reset();
+	TArray<TWeakObjectPtr<APawn>> Pawns;
+	NetworkPawns.GetKeys(Pawns);
+	for (const TWeakObjectPtr<APawn>& Pawn : Pawns)
+	{
+		if (Pawn.IsValid()) { RemoveNetworkPawn(Pawn.Get()); }
+	}
+	NetworkPawns.Reset();
 	for (const TWeakObjectPtr<AShooterNPC>& Guard : LivingGuardRoster) { UnbindGuard(Guard.Get()); }
 	LivingGuardRoster.Reset();
 	RemoveObjectiveWidget();

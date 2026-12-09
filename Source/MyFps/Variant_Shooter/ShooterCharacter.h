@@ -56,7 +56,11 @@ protected:
 	float MaxHP = 500.0f;
 
 	/** Current HP remaining to this character */
+	UPROPERTY(ReplicatedUsing=OnRep_Health)
 	float CurrentHP = 0.0f;
+
+	UPROPERTY(ReplicatedUsing=OnRep_Health)
+	bool bDead = false;
 
 	/** Team ID for this character*/
 	UPROPERTY(EditAnywhere, Category="Team")
@@ -71,11 +75,11 @@ protected:
 	FName PlayerTag = FName("Player");
 
 	/** List of weapons picked up by the character */
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, ReplicatedUsing=OnRep_Inventory)
 	TArray<TObjectPtr<AShooterWeapon>> OwnedWeapons;
 
 	/** Weapon currently equipped and ready to shoot with */
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, ReplicatedUsing=OnRep_Inventory)
 	TObjectPtr<AShooterWeapon> CurrentWeapon;
 
 	/** Subclasses supplying their own input bindings can opt out of template actions. */
@@ -95,8 +99,25 @@ public:
 
 	/** Constructor */
 	AShooterCharacter();
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void PossessedBy(AController* NewController) override;
+
+	/** Server combat checks never depend on an owning client's input stack. */
+	bool IsEquippedWeapon(const AShooterWeapon* Weapon) const;
 
 protected:
+	UFUNCTION()
+	void OnRep_Health();
+
+	UFUNCTION()
+	virtual void OnRep_Inventory();
+
+	void ApplyDeathPresentation();
+	bool bDeathPresented = false;
+
+	UFUNCTION(Server, Reliable)
+	void ServerSwitchWeapon();
+
 	/** Gameplay initialization */
 	virtual void BeginPlay() override;
 

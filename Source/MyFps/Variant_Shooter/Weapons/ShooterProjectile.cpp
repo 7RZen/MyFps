@@ -13,9 +13,12 @@
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "MyFps.h"
+#include "Net/UnrealNetwork.h"
 
 AShooterProjectile::AShooterProjectile()
 {
+	bReplicates = true;
+	SetReplicateMovement(true);
 	PrimaryActorTick.bCanEverTick = true;
 
 	// create the collision component and assign it as the root
@@ -37,9 +40,31 @@ AShooterProjectile::AShooterProjectile()
 	HitDamageType = UDamageType::StaticClass();
 }
 
+void AShooterProjectile::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AShooterProjectile, bHit);
+	DOREPLIFETIME_CONDITION(AShooterProjectile, ImpactEffectScale, COND_InitialOnly);
+}
+
+void AShooterProjectile::OnRep_Hit()
+{
+	if (bHit)
+	{
+		CollisionComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		ProjectileMovement->StopMovementImmediately();
+		SetActorHiddenInGame(true);
+	}
+}
+
+void AShooterProjectile::MulticastImpact_Implementation(const FHitResult& Hit)
+{
+	SpawnImpactEffect(Hit);
+}
+
 void AShooterProjectile::ConfigureAmmo(bool bExplosive, float AlternateRadius)
 {
-	if (bAmmoConfigured || IsActorInitialized())
+	if (!HasAuthority() || bAmmoConfigured || IsActorInitialized())
 	{
 		UE_LOG(LogMyFps, Error, TEXT("%s: ammo must be configured once during deferred spawn."), *GetName());
 		return;
@@ -65,6 +90,17 @@ void AShooterProjectile::PostInitializeComponents()
 
 void AShooterProjectile::BeginPlay()
 {
+	if (HasAuthority() && GetNetMode() != NM_Standalone)
+	{
+		SetReplicates(true);
+		SetReplicateMovement(true);
+	}
+	if (!HasAuthority())
+	{
+		// Clients interpolate authoritative movement; no local collision, bounce or hit simulation.
+		ProjectileMovement->Deactivate();
+		CollisionComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
 	// Movement ignores are directional. A hand-animated muzzle can spawn inside
 	// the shooter: ignoring only its pawn on our sweep still lets its movement
 	// capsule depenetrate against this projectile and shove the shooter.
@@ -80,6 +116,7 @@ void AShooterProjectile::BeginPlay()
 	}
 
 	Super::BeginPlay();
+	if (!HasAuthority()) { OnRep_Hit(); }
 }
 
 void AShooterProjectile::EndPlay(EEndPlayReason::Type EndPlayReason)
@@ -106,12 +143,14 @@ void AShooterProjectile::NotifyHit(class UPrimitiveComponent* MyComp, AActor* Ot
                                    FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit)
 {
 	// ignore if we've already hit something else
-	if (bHit)
+	if (!HasAuthority() || GetNetMode() == NM_Client || bHit)
 	{
 		return;
 	}
 
 	bHit = true;
+	ProjectileMovement->StopMovementImmediately();
+	ForceNetUpdate();
 
 	// disable collision on the projectile
 	CollisionComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -132,7 +171,7 @@ void AShooterProjectile::NotifyHit(class UPrimitiveComponent* MyComp, AActor* Ot
 
 	// Cosmetic only, shared by normal and alternate bullets. Keep damage and the
 	// existing BP hit path (including grenade effects) in their original order.
-	SpawnImpactEffect(Hit);
+	MulticastImpact(Hit);
 
 	// pass control to BP for any extra effects
 	BP_OnProjectileHit(Hit);
@@ -192,6 +231,7 @@ void AShooterProjectile::SpawnImpactEffect(const FHitResult& Hit)
 
 void AShooterProjectile::ExplosionCheck(const FVector& ExplosionCenter)
 {
+	if (!HasAuthority() || GetNetMode() == NM_Client) { return; }
 	// do a sphere overlap check look for nearby actors to damage
 	TArray<FOverlapResult> Overlaps;
 
@@ -241,6 +281,7 @@ void AShooterProjectile::ExplosionCheck(const FVector& ExplosionCenter)
 void AShooterProjectile::ProcessHit(AActor* HitActor, UPrimitiveComponent* HitComp, const FVector& HitLocation,
                                     const FVector& HitDirection)
 {
+	if (!HasAuthority() || GetNetMode() == NM_Client) { return; }
 	// have we hit a character?
 	if (ACharacter* HitCharacter = Cast<ACharacter>(HitActor))
 	{
